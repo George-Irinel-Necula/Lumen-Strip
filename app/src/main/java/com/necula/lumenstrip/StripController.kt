@@ -203,7 +203,7 @@ class StripController(
         }
         val wheel = EffectEngine.isVivid(from) && EffectEngine.isVivid(to)
         transitionJob = scope.launch {
-            val frame = (1000L / hub.fps.coerceIn(5, 25)).coerceAtLeast(40L)
+            val frame = (1000L / hub.activeFps.coerceIn(5, 25)).coerceAtLeast(40L)
             val steps = (ms / frame).toInt().coerceAtLeast(1)
             for (i in 0..steps) {
                 val t = i / steps.toFloat()
@@ -373,7 +373,7 @@ class StripController(
         if (transitionJob?.isActive == true && !inTransitionEnd) cancelTransition()
         activeHw = null
         ensureOn()
-        engine.fps = hub.fps
+        engine.fps = hub.activeFps
         engine.play(e)
         speed?.let { engine.speed = it.coerceIn(0.25f, 4f) }
         currentMode = Mode.Custom(e.id, speed)

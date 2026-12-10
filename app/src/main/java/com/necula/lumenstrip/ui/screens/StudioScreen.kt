@@ -94,7 +94,7 @@ fun StudioScreen(vm: LedController, onEdit: (CustomEffect) -> Unit) {
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("YOUR EFFECTS · ${shown.size}", style = SectionLabel, modifier = Modifier.weight(1f))
+                Text("Your effects · ${shown.size}", style = SectionLabel, modifier = Modifier.weight(1f))
                 Text(
                     when (sort) { 0 -> "Newest ▾"; 1 -> "Oldest ▾"; else -> "A–Z ▾" },
                     style = MaterialTheme.typography.labelLarge, color = Violet,
@@ -163,7 +163,7 @@ private fun EffectCard(
     onSpeed: (Float) -> Unit,
     onSpeedDone: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(22.dp)
+    val shape = RoundedCornerShape(24.dp)
     Column(
         Modifier
             .fillMaxWidth()

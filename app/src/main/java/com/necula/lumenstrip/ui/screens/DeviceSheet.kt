@@ -92,7 +92,7 @@ fun DeviceSheet(vm: LedController, onDismiss: () -> Unit, onCalibrate: (String) 
         ) {
             // ------------------------------------------------------ my strips
             if (saved.isNotEmpty()) {
-                Text("MY STRIPS", style = SectionLabel)
+                Text("My strips", style = SectionLabel)
                 Spacer(Modifier.height(10.dp))
                 saved.forEach { d ->
                     val st = links[d.address]?.status ?: BleLedManager.Status.DISCONNECTED

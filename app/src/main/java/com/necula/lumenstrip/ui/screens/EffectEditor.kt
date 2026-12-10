@@ -220,7 +220,7 @@ fun EffectEditor(initial: CustomEffect, isNew: Boolean, vm: LedController, onClo
             )
 
             Spacer(Modifier.height(22.dp))
-            Text("ICON", style = SectionLabel)
+            Text("Icon", style = SectionLabel)
             Spacer(Modifier.height(10.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 itemsIndexed(EffectIcons.all) { _, (key, vec) ->
@@ -240,7 +240,7 @@ fun EffectEditor(initial: CustomEffect, isNew: Boolean, vm: LedController, onClo
 
             Spacer(Modifier.height(22.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("COLORS", style = SectionLabel, modifier = Modifier.weight(1f))
+                Text("Colors", style = SectionLabel, modifier = Modifier.weight(1f))
                 Text("${colors.size}/$MAX_COLORS · tap to edit", style = MaterialTheme.typography.labelSmall, color = TextLo)
             }
             Spacer(Modifier.height(10.dp))
@@ -287,7 +287,7 @@ fun EffectEditor(initial: CustomEffect, isNew: Boolean, vm: LedController, onClo
             }
 
             Spacer(Modifier.height(22.dp))
-            Text("TRANSITION", style = SectionLabel)
+            Text("Transition", style = SectionLabel)
             Spacer(Modifier.height(8.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 itemsIndexed(Transition.entries) { _, t ->
@@ -309,7 +309,7 @@ fun EffectEditor(initial: CustomEffect, isNew: Boolean, vm: LedController, onClo
 
             Spacer(Modifier.height(22.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("SPEED", style = SectionLabel, modifier = Modifier.weight(1f))
+                Text("Speed", style = SectionLabel, modifier = Modifier.weight(1f))
                 if (!perColor) {
                     Text(
                         "%.2fs per color".format(stepMs / 1000f),
@@ -553,7 +553,7 @@ fun ColorPickerDialog(
             }
             if (favorites.isNotEmpty()) {
                 Spacer(Modifier.height(14.dp))
-                Text("FAVORITES", style = MaterialTheme.typography.labelSmall, color = TextLo, modifier = Modifier.fillMaxWidth())
+                Text("Favorites", style = MaterialTheme.typography.labelSmall, color = TextLo, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     items(favorites.size) { i ->

@@ -104,7 +104,7 @@ fun NowPlayingCard(vm: LedController) {
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text("NOW PLAYING", style = MaterialTheme.typography.labelSmall, color = TextLo)
+                Text("Now playing", style = MaterialTheme.typography.labelSmall, color = TextLo)
                 Text(effect?.name ?: preset!!.name, style = MaterialTheme.typography.titleMedium)
             }
             Box(

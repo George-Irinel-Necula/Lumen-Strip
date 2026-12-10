@@ -70,6 +70,34 @@ class LedController(private val app: Application, private val scope: CoroutineSc
     var fps by mutableIntStateOf(prefs.getInt("fps", 15).coerceIn(5, MAX_FPS))
         private set
 
+    /** Screen-off saver: fewer updates and a lighter Bluetooth link while the screen is off. */
+    var screenSaver by mutableStateOf(prefs.getBoolean("screen_saver", true))
+        private set
+    @Volatile private var screenOff = !(app.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isInteractive
+
+    /** updates per second actually used right now */
+    val activeFps: Int get() = if (screenSaver && screenOff) minOf(fps, SAVER_FPS) else fps
+
+    private fun applyFps() {
+        (strips.values + group).forEach { it.engine.fps = activeFps }
+    }
+
+    fun setScreenSaverOn(on: Boolean) {
+        screenSaver = on
+        prefs.edit().putBoolean("screen_saver", on).apply()
+        applyFps()
+        updateFastMode()
+    }
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            screenOff = intent.action == Intent.ACTION_SCREEN_OFF
+            if (screenSaver) DebugLog.log("Screen " + (if (screenOff) "off: saver on ($SAVER_FPS/s)" else "on: full smoothness"))
+            applyFps()
+            updateFastMode()
+        }
+    }
+
     private val _effects = MutableStateFlow(store.load())
     val effects: StateFlow<List<CustomEffect>> = _effects.asStateFlow()
 
@@ -121,7 +149,7 @@ class LedController(private val app: Application, private val scope: CoroutineSc
 
     private fun updateFastMode() {
         val streaming = (strips.values + group).any { it.engine.runningId.value != null }
-        ble.setFastMode(streaming)
+        ble.setFastMode(streaming && !(screenSaver && screenOff))
     }
 
     /** Restart the current built-in preset on every strip at the same moment. */
@@ -478,6 +506,10 @@ class LedController(private val app: Application, private val scope: CoroutineSc
             app, btReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
+        ContextCompat.registerReceiver(
+            app, screenReceiver, IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON) },
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         scope.launch { ble.connectedEvents.collect { onStripConnected(it) } }
         scope.launch { ble.disconnectedEvents.collect { onStripDisconnected(it) } }
         scope.launch { ble.rssi.collect { r -> if (r != null) onRssi(r) } }
@@ -566,7 +598,7 @@ class LedController(private val app: Application, private val scope: CoroutineSc
 
     fun setFpsValue(v: Int) {
         fps = v.coerceIn(5, MAX_FPS)
-        (strips.values + group).forEach { it.engine.fps = fps }
+        applyFps()
         prefs.edit().putInt("fps", fps).apply()
     }
 
@@ -793,6 +825,7 @@ class LedController(private val app: Application, private val scope: CoroutineSc
     companion object {
         private const val HYSTERESIS_DB = 6
         /** what one Bluetooth link can reliably carry with the 40 ms write gap */
+        const val SAVER_FPS = 10
         const val MAX_FPS = 25
     }
 }

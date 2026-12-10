@@ -363,6 +363,20 @@ fun AutoScreen(vm: LedController) {
                 style = MaterialTheme.typography.bodySmall, color = TextLo,
                 modifier = Modifier.padding(top = 8.dp),
             )
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 12.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text("Save battery when the screen is off", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Drops to ${LedController.SAVER_FPS} updates/s and a lighter Bluetooth link while your screen is off, and goes back to full smoothness when you turn it on.",
+                        style = MaterialTheme.typography.bodySmall, color = TextLo,
+                    )
+                }
+                Switch(
+                    checked = vm.screenSaver,
+                    onCheckedChange = { vm.setScreenSaverOn(it) },
+                    colors = SwitchDefaults.colors(checkedTrackColor = Violet, checkedThumbColor = Color.White),
+                )
+            }
         }
         Spacer(Modifier.height(12.dp))
     }
@@ -575,7 +589,7 @@ private fun SlotEditorDialog(
         title = { Text(if (isNew) "New time slot" else "Edit time slot") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("STARTS AT", style = MaterialTheme.typography.labelSmall, color = TextLo)
+                Text("Starts at", style = MaterialTheme.typography.labelSmall, color = TextLo)
                 Text(
                     formatTime(startMin),
                     style = MaterialTheme.typography.displaySmall,
@@ -584,7 +598,7 @@ private fun SlotEditorDialog(
                     modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { showTime = true }.padding(4.dp),
                 )
                 Spacer(Modifier.height(14.dp))
-                Text("DO THIS", style = MaterialTheme.typography.labelSmall, color = TextLo)
+                Text("Do this", style = MaterialTheme.typography.labelSmall, color = TextLo)
                 Spacer(Modifier.height(6.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(SlotAction.entries) { a ->

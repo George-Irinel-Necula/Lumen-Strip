@@ -435,7 +435,7 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                         NudgeButton("Too pink", Color(0xFFFFA8E0), Modifier.weight(1f)) { nudge(0f, -0.12f) }
                     }
                     Spacer(Modifier.height(20.dp))
-                    Text("FINE-TUNE", style = SectionLabel)
+                    Text("Fine-tune", style = SectionLabel)
                     Spacer(Modifier.height(4.dp))
                     BalanceSlider("Cooler (bluer)", "Warmer (yellower)", Color(0xFF7FA8FF), Color(0xFFFFC266), temp) { temp = it }
                     BalanceSlider("Greener", "Pinker", Color(0xFF9DFFB0), Color(0xFFFF8FD0), tint) { tint = it }
@@ -478,7 +478,7 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                     }
                     Spacer(Modifier.height(18.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("CURVE", style = SectionLabel, modifier = Modifier.weight(1f))
+                        Text("Curve", style = SectionLabel, modifier = Modifier.weight(1f))
                         Text("%.1f".format(gamma), style = MaterialTheme.typography.labelLarge, color = Violet, fontFamily = FontFamily.Monospace)
                     }
                     Slider(
@@ -788,7 +788,7 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                                 colors = ButtonDefaults.buttonColors(containerColor = Violet),
                             ) { Text(if (tapResult == null) "Start tap test" else "Run tap test again") }
                             Spacer(Modifier.height(18.dp))
-                            Text("FINE-TUNE A SECTION", style = SectionLabel)
+                            Text("Fine-tune a section", style = SectionLabel)
                             Body("If one stretch still rushes (like blue → magenta), replay just that part twice as slow and also tap the halfway points.")
                             Spacer(Modifier.height(6.dp))
                             Text("From", style = MaterialTheme.typography.labelLarge)
@@ -827,7 +827,7 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                                 modifier = Modifier.fillMaxWidth(),
                             ) { Text("Fine-tune ${Calibration.ANCHORS[fineFrom]} → ${Calibration.ANCHORS[fineTo % 12]} (${2 * (fineTo - fineFrom)} taps)") }
                             Spacer(Modifier.height(18.dp))
-                            Text("PREVIEW", style = SectionLabel)
+                            Text("Preview", style = SectionLabel)
                             Body("The strip is playing a rainbow with your current timing. Each color should get the same time.")
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("Preview speed", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
@@ -971,7 +971,7 @@ private fun Tip(t: String) {
 @Composable
 private fun Reference(c: Color) {
     Column {
-        Text("IN THE APP", style = SectionLabel)
+        Text("In the app", style = SectionLabel)
         Spacer(Modifier.height(8.dp))
         Box(Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(24.dp)).background(c))
     }
