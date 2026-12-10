@@ -69,7 +69,7 @@ data class CustomEffect(
     }
 }
 
-private const val BUILTIN_VERSION = 3
+private const val BUILTIN_VERSION = 4
 
 /** 12 evenly spaced wheel colors (red, orange, yellow, lime, green, spring, cyan, sky, blue, violet, magenta, rose) */
 private val WHEEL_12 = List(12) { android.graphics.Color.HSVToColor(floatArrayOf(it * 30f, 1f, 1f)) and 0xFFFFFF }
@@ -81,7 +81,7 @@ class EffectStore(context: Context) {
     fun load(): List<CustomEffect> {
         val raw = prefs.getString("list", null)
         if (raw == null) {
-            val all = defaults() + packV2()
+            val all = defaults() + packV2() + packFandom()
             save(all)
             prefs.edit().putInt("builtin_version", BUILTIN_VERSION).apply()
             return all
@@ -104,6 +104,10 @@ class EffectStore(context: Context) {
                 else e
             }
         }
+        if (ver < 4) {
+            val names = list.map { it.name }.toSet()
+            list = list + packFandom().filter { it.name !in names }
+        }
         if (ver < BUILTIN_VERSION) {
             save(list)
             prefs.edit().putInt("builtin_version", BUILTIN_VERSION).apply()
@@ -112,6 +116,37 @@ class EffectStore(context: Context) {
     }
 
     /** Crossfade pack added in 1.15. */
+    /** Inspired by games & anime: palettes only (names are just nods). */
+    private fun packFandom() = listOf(
+        CustomEffect(name = "Golden Wind", colors = listOf(0xFFB000, 0xFF2D9B, 0x00C8B4),
+            transition = Transition.FADE, stepMs = 6000, icon = "sunny"),
+        CustomEffect(name = "Mista's Six", colors = listOf(0x3AA0FF, 0xFFE0A8, 0xFFB000, 0x2050FF, 0xFF1A1A, 0xFF7A00),
+            transition = Transition.FADE, stepMs = 3000, icon = "star"),
+        CustomEffect(name = "Night City", colors = listOf(0xFFE600, 0xFF0080, 0x00E5FF),
+            transition = Transition.FADE, stepMs = 4000, icon = "game"),
+        CustomEffect(name = "Lucy's Moon", colors = listOf(0x00D8C8, 0xA080FF, 0xFF7AC8),
+            transition = Transition.FADE, stepMs = 8000, icon = "night"),
+        CustomEffect(name = "Arasaka", colors = listOf(0xFF0010, 0xD00018),
+            transition = Transition.BREATHE, stepMs = 4500, icon = "bolt"),
+        CustomEffect(name = "Payload", colors = listOf(0xFF8A00, 0x1FA2FF),
+            transition = Transition.FADE, stepMs = 5000, icon = "game"),
+        CustomEffect(name = "Tacet Field", colors = listOf(0x00E0C8, 0x2060FF, 0xFFC040),
+            transition = Transition.FADE, stepMs = 5000, icon = "water"),
+        CustomEffect(name = "Nightreign", colors = listOf(0x2A1AFF, 0x8A2BFF, 0xFFB040),
+            transition = Transition.FADE, stepMs = 7000, icon = "night",
+            durations = listOf(8000, 7000, 5000)),
+        CustomEffect(name = "Nazuna's Night", colors = listOf(0x6B2CFF, 0xFF3FA4, 0xFFA040),
+            transition = Transition.FADE, stepMs = 7000, icon = "night"),
+        CustomEffect(name = "Hadoken", colors = listOf(0x0090FF, 0x00D8FF),
+            transition = Transition.BREATHE, stepMs = 2500, icon = "bolt"),
+        CustomEffect(name = "Chainsaw Devil", colors = listOf(0xFF0000, 0xFF5A00),
+            transition = Transition.FLICKER, stepMs = 180, icon = "fire"),
+        CustomEffect(name = "Frieren", colors = listOf(0x40FFB0, 0xFFD27F, 0xA080FF),
+            transition = Transition.FADE, stepMs = 9000, icon = "spa"),
+        CustomEffect(name = "Zero Two", colors = listOf(0xFF2D78, 0xFF0030, 0x00C8FF),
+            transition = Transition.FADE, stepMs = 5000, icon = "palette"),
+    )
+
     private fun packV2() = listOf(
         CustomEffect(name = "Cyberpunk Neon", colors = listOf(0xFF00C8, 0x00F0FF, 0x7A00FF, 0xFF2A6D),
             transition = Transition.FADE, stepMs = 1500, icon = "game"),
