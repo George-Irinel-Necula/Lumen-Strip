@@ -648,7 +648,7 @@ class LedController(private val app: Application, private val scope: CoroutineSc
         btShuttingDown = true
         btLogBegin("Bluetooth turning off")
         if (!btOffEnabled) { btLog("Bluetooth-off color is disabled"); return }
-        if (ble.frozen) { btLog("color was already sent by the Lights & BT off shortcut"); return }
+        if (ble.frozen) { btLog("color was already sent (toggle tap or shortcut)"); return }
         val addrs = ble.connectedAddresses()
         btLog("${addrs.size} strip(s) still connected")
         if (addrs.isEmpty()) return
@@ -684,6 +684,34 @@ class LedController(private val app: Application, private val scope: CoroutineSc
         if (addrs.isEmpty()) return 0
         withContext(kotlinx.coroutines.Dispatchers.IO) { pushBtOffColor(addrs) }
         return addrs.size
+    }
+
+    private var toggleCheckJob: Job? = null
+
+    /**
+     * The Bluetooth toggle was just tapped (seen by the accessibility helper). If Bluetooth is
+     * on, it's about to turn off: send the color NOW, while writes still work.
+     */
+    fun onBluetoothToggleTapped(source: String) {
+        if (!btOffEnabled || !ble.isBluetoothOn || ble.frozen) return
+        val addrs = ble.connectedAddresses()
+        btLogBegin("Bluetooth toggle tapped ($source)")
+        btLog("${addrs.size} strip(s) connected")
+        if (addrs.isEmpty()) return
+        ble.frozen = true
+        activeTargets().forEach { it.markColor(btOffColor) }
+        addrs.forEach { a ->
+            ble.clearLatest(a, StripController.KEY_COLOR)
+            btLog("${ble.displayName(a)}: color " + ble.sendLastChance(a, colorBytes(a, btOffColor)))
+        }
+        addrs.forEach { a -> btLog("${ble.displayName(a)}: power " + ble.sendLastChance(a, LedProtocol.power(true, variantFor(a)))) }
+        addrs.forEach { a -> btLog("${ble.displayName(a)}: color again " + ble.sendLastChance(a, colorBytes(a, btOffColor))) }
+        // a tap that didn't turn Bluetooth off (e.g. opened the Bluetooth page): undo
+        toggleCheckJob?.cancel()
+        toggleCheckJob = scope.launch {
+            delay(2_500)
+            if (ble.isBluetoothOn && !btShuttingDown) cancelBtOffShortcut()
+        }
     }
 
     /** The shortcut was cancelled (Bluetooth stays on): go back to what was playing. */

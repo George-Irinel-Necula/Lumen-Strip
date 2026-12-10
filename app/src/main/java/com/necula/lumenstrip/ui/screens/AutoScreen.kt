@@ -293,8 +293,21 @@ fun AutoScreen(vm: LedController) {
                 style = MaterialTheme.typography.bodySmall, color = TextLo,
                 modifier = Modifier.padding(top = 8.dp),
             )
+            val watcherOn = com.necula.lumenstrip.service.BtToggleWatcher.isEnabled(context)
             Text(
-                "Your phone refuses Bluetooth messages once Bluetooth starts shutting down, so the reliable way is to switch the lights first: use \"Lights & BT off\" below, as a Quick Settings tile (edit your quick settings and add it next to Bluetooth), or long-press the app icon.",
+                if (watcherOn) "Toggle helper is on: tapping the normal Bluetooth toggle switches the lights first."
+                else "Your phone blocks Bluetooth messages once Bluetooth starts turning off. To keep using the normal Bluetooth toggle, turn on the toggle helper (Accessibility). It only reacts to taps on Bluetooth.",
+                style = MaterialTheme.typography.bodySmall, color = if (watcherOn) Violet else TextLo,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            if (!watcherOn) {
+                OutlinedButton(
+                    onClick = { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+                    modifier = Modifier.padding(top = 6.dp),
+                ) { Text("Turn on toggle helper") }
+            }
+            Text(
+                "Or switch the lights first with \"Lights & BT off\": the button below, a Quick Settings tile, or long-press the app icon.",
                 style = MaterialTheme.typography.bodySmall, color = TextLo,
                 modifier = Modifier.padding(top = 6.dp),
             )
