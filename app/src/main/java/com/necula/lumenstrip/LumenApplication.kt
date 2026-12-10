@@ -6,6 +6,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 
 class LumenApplication : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        DebugLog.init(this)
+    }
+
     /** One controller for the whole process: UI and background service share it. */
     val controller: LedController by lazy {
         LedController(this, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))

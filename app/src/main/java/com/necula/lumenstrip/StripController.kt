@@ -92,6 +92,7 @@ class StripController(
     // ---------------------------------------------------------------- modes
 
     fun applyMode(mode: Mode, force: Boolean = false) {
+        com.necula.lumenstrip.DebugLog.log("${if (id == GROUP) "Strips" else hub.ble.displayName(id)}: play $mode")
         when (mode) {
             Mode.Off -> setPowerState(false)
             is Mode.Solid -> pickColor(mode.rgb)

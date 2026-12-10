@@ -46,6 +46,8 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -69,6 +71,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import com.necula.lumenstrip.DebugLog
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -106,6 +111,8 @@ fun AutoScreen(vm: LedController) {
 
     var editingSlot by remember { mutableStateOf<ScheduleSlot?>(null) }
     var pickBtOffColor by remember { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
+    var debugMsg by remember { mutableStateOf<String?>(null) }
     var now by remember { mutableIntStateOf(nowMinutes()) }
     LaunchedEffect(Unit) { while (true) { delay(30_000); now = nowMinutes() } }
 
@@ -286,6 +293,27 @@ fun AutoScreen(vm: LedController) {
                 style = MaterialTheme.typography.bodySmall, color = TextLo,
                 modifier = Modifier.padding(top = 8.dp),
             )
+            TextButton(onClick = { vm.testBtOffColor() }) { Text("Test (without turning Bluetooth off)") }
+        }
+
+        // ------------------------------------------------------------ debug log
+        SectionCard("Debug log") {
+            Text(
+                "Records Bluetooth on/off, connections, schedule and Bluetooth-off color events. Copy it and paste it in chat when something misbehaves.",
+                style = MaterialTheme.typography.bodySmall, color = TextLo,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+                Button(
+                    onClick = {
+                        val ver = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
+                        clipboard.setText(AnnotatedString(DebugLog.text(ver)))
+                        debugMsg = "Copied!"
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Violet),
+                ) { Text("Copy debug log") }
+                OutlinedButton(onClick = { DebugLog.clear(); debugMsg = "Cleared" }) { Text("Clear") }
+            }
+            debugMsg?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = Violet, modifier = Modifier.padding(top = 6.dp)) }
         }
 
         // ---------------------------------------------------------------- fps

@@ -372,6 +372,7 @@ class BleLedManager(private val context: Context, private val scope: CoroutineSc
         private fun changeStatus(s: Status) {
             val old = status
             status = s
+            if (old != s) com.necula.lumenstrip.DebugLog.log("${displayName(address)}: $old -> $s")
             if (s != Status.CONNECTED) rssi = null
             updateLink(address, s, rssi)
             if (old == Status.CONNECTED && s == Status.DISCONNECTED) _disconnected.tryEmit(address)
@@ -500,6 +501,7 @@ class BleLedManager(private val context: Context, private val scope: CoroutineSc
                         if (!ok) {
                             delay(30)
                             ok = writeRaw(next)
+                            if (!ok) com.necula.lumenstrip.DebugLog.log("${displayName(address)}: write failed twice (busy?)")
                         }
                         // controllers that confirm writes: wait for the ack before the next one
                         if (ok && lastWriteNeedsAck) withTimeoutOrNull(150) { writeDone.receive() }

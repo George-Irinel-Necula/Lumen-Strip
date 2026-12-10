@@ -435,8 +435,13 @@ class LedController(private val app: Application, private val scope: CoroutineSc
     var presenceThreshold by mutableIntStateOf(prefs.getInt("presence_dbm", -85))
         private set
     /** true while the phone is "away" and the lights were switched off because of it */
-    var away by mutableStateOf(false)
-        private set
+    private var awayState by mutableStateOf(false)
+    var away: Boolean
+        get() = awayState
+        private set(v) {
+            if (v != awayState) DebugLog.log("Presence: " + if (v) "away (lights off)" else "back home")
+            awayState = v
+        }
     private val rssiSamples = ArrayDeque<Int>()
 
     var btOffEnabled by mutableStateOf(prefs.getBoolean("btoff_on", false))
@@ -444,11 +449,22 @@ class LedController(private val app: Application, private val scope: CoroutineSc
     var btOffColor by mutableIntStateOf(prefs.getInt("btoff_color", 0xFFB070))
         private set
     private var btShuttingDown = false
+
+    private fun btLog(line: String) = DebugLog.log("BT-off: $line")
+    private fun btLogBegin(title: String) = DebugLog.log("BT-off: ==== $title ====")
     private val reconnectJobs = HashMap<String, Job>()
 
     private val btReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1)) {
+            val st = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1)
+            DebugLog.log("Bluetooth state: " + when (st) {
+                BluetoothAdapter.STATE_OFF -> "OFF"
+                BluetoothAdapter.STATE_TURNING_ON -> "TURNING_ON"
+                BluetoothAdapter.STATE_ON -> "ON"
+                BluetoothAdapter.STATE_TURNING_OFF -> "TURNING_OFF"
+                else -> st.toString()
+            })
+            when (st) {
                 BluetoothAdapter.STATE_TURNING_OFF -> onBluetoothTurningOff()
                 BluetoothAdapter.STATE_ON -> onBluetoothOn()
             }
@@ -560,6 +576,7 @@ class LedController(private val app: Application, private val scope: CoroutineSc
         val slot = activeSlot(_slots.value, nowMinutes()) ?: return
         if (!force && slot.id == lastSlotId) return
         lastSlotId = slot.id
+        DebugLog.log("Schedule: slot ${com.necula.lumenstrip.automation.formatTime(slot.startMin)} ${slot.action} starts (away=$away)")
         val mode = slot.toMode()
         activeTargets().forEach { t ->
             if (away) t.planMode(mode, slot.brightness) else t.transitionTo(mode, scheduleFadeSec * 1000L, slot.brightness)
@@ -628,19 +645,39 @@ class LedController(private val app: Application, private val scope: CoroutineSc
 
     private fun onBluetoothTurningOff() {
         btShuttingDown = true
-        if (!btOffEnabled) return
+        btLogBegin("Bluetooth turning off")
+        if (!btOffEnabled) { btLog("Bluetooth-off color is disabled"); return }
         val addrs = ble.connectedAddresses()
+        btLog("${addrs.size} strip(s) still connected")
         if (addrs.isEmpty()) return
-        // Tiny window before the radio dies: freeze everything else (effects, fades, RSSI
-        // writes) so nothing collides, then push the color, power on, and the color again.
+        pushBtOffColor(addrs)
+    }
+
+    /** Tiny window before the radio dies: freeze everything else, then push color, power on, color. */
+    private fun pushBtOffColor(addrs: List<String>) {
         ble.frozen = true
         activeTargets().forEach { it.markColor(btOffColor) }
         addrs.forEach { a ->
             ble.clearLatest(a, StripController.KEY_COLOR)
-            ble.sendUrgent(a, colorBytes(a, btOffColor))
+            btLog("${ble.displayName(a)}: color " + if (ble.sendUrgent(a, colorBytes(a, btOffColor))) "sent" else "FAILED")
         }
-        addrs.forEach { a -> ble.sendUrgent(a, LedProtocol.power(true, variantFor(a)), 200) }
-        addrs.forEach { a -> ble.sendUrgent(a, colorBytes(a, btOffColor), 200) }
+        addrs.forEach { a ->
+            btLog("${ble.displayName(a)}: power on " + if (ble.sendUrgent(a, LedProtocol.power(true, variantFor(a)), 200)) "sent" else "FAILED")
+        }
+        addrs.forEach { a ->
+            btLog("${ble.displayName(a)}: color again " + if (ble.sendUrgent(a, colorBytes(a, btOffColor), 200)) "sent" else "FAILED")
+        }
+    }
+
+    /** Runs the exact same sending as Bluetooth-off, without turning Bluetooth off. */
+    fun testBtOffColor() {
+        btLogBegin("Test")
+        val addrs = ble.connectedAddresses()
+        btLog("${addrs.size} strip(s) connected")
+        if (addrs.isEmpty()) return
+        pushBtOffColor(addrs)
+        ble.frozen = false
+        activeTargets().forEach { it.currentMode = com.necula.lumenstrip.automation.Mode.Solid(btOffColor) }
     }
 
     private fun onBluetoothOn() {
