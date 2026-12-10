@@ -179,19 +179,23 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                     val loopMs = tapLoopNow * tapMult * retrySlow * 1000f
                     // plays forward from baseHue; Undo rewinds baseHue to your previous tap
                     val hue = baseHue + 360f * (SystemClock.uptimeMillis() - runStart) / loopMs
-                    // after the last tap, keep fading smoothly into red so the preview continues seamlessly
-                    if (hue > 375f || (taps.size >= 11 && hue >= 360f)) break
+                    // the 12th tap is red again, a bit past the end of the loop (pink → red)
+                    if (taps.size >= 12 || hue > 360f + Calibration.RED_RANGE + 15f) break
                     currentHue = hue
                     vm.sendLedColor(address, vm.tapTestColor(calNow, hue), orderNow)
                     delay(30L)
                 }
                 if (taps.size >= 11) {
-                    // where (in raw hue) each color appeared to you
+                    // where (in raw hue) each color appeared to you; xs[0] = where red really starts
                     val xs = FloatArray(12)
+                    val redTap = taps.getOrNull(11)?.minus(360f) ?: 0f
+                    val r = Calibration.RED_RANGE
+                    xs[0] = maxOf(minOf(redTap, r, taps[0] - 3f), -r, taps[10] - 360f + 3f)
                     for (k in 1..11) xs[k] = taps[k - 1]
-                    for (k in 1..11) xs[k] = xs[k].coerceIn(xs[k - 1] + 3f, 360f - 3f * (12 - k))
+                    for (k in 1..11) xs[k] = maxOf(xs[k - 1] + 3f, minOf(xs[k], xs[0] + 360f - 3f * (12 - k)))
                     for (k in 0..11) warp[k] = xs[k]
-                    tapResult = "Timing measured. The strip now plays your new timing."
+                    tapResult = if (taps.size >= 12) "Timing measured. The strip now plays your new timing."
+                        else "Timing measured (missed the last red tap, so red stays at its default)."
                 } else {
                     tapResult = "Missed some colors (${taps.size}/11 taps). Try again, maybe a bit slower."
                 }
@@ -526,8 +530,8 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                             Body("The strip is red. When the rainbow starts, tap the moment the strip looks like the color shown.")
                         }
                         2 -> {
-                            val finishing = taps.size >= 11
-                            val k = if (finishing) 0 else taps.size + 1
+                            val finishing = taps.size >= 12
+                            val k = (taps.size + 1) % 12
                             if (retrySlow != 1f) {
                                 Text(
                                     "Replaying 2× slower. Take your time.",
@@ -536,10 +540,14 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    if (finishing) "All tapped! Finishing the loop…" else "Tap when the strip looks",
+                                    when {
+                                        finishing -> "All tapped!"
+                                        taps.size == 11 -> "Last one: tap when the pink is fully gone"
+                                        else -> "Tap when the strip looks"
+                                    },
                                     style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f),
                                 )
-                                Text("${taps.size} / 11", style = MaterialTheme.typography.labelLarge, color = Violet)
+                                Text("${taps.size} / 12", style = MaterialTheme.typography.labelLarge, color = Violet)
                             }
                             Spacer(Modifier.height(8.dp))
                             Box(
@@ -557,7 +565,7 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                             Button(
                                 enabled = !finishing,
                                 onClick = {
-                                    if (taps.size < 11) {
+                                    if (taps.size < 12) {
                                         // subtract a typical reaction time (in hue degrees at the current speed)
                                         val loopMs = tapLoopSec * tapMult * retrySlow * 1000f
                                         val back = 360f * REACTION_MS / loopMs

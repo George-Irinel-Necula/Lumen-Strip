@@ -44,8 +44,11 @@ data class Calibration(
      */
     val timeWarp: List<Float> = NO_WARP,
 ) {
+    /** timeWarp[0] = where the strip really looks RED (a few degrees either side of 0), so the
+     *  pink → red and red → orange ends of the wheel get calibrated too. */
     private val warpX: FloatArray by lazy {
-        FloatArray(13) { k -> if (k == 0) 0f else if (k == 12) 360f else timeWarp.getOrElse(k) { k * 30f } }
+        val red = timeWarp.getOrElse(0) { 0f }.coerceIn(-RED_RANGE, RED_RANGE)
+        FloatArray(13) { k -> if (k == 0) red else if (k == 12) red + 360f else timeWarp.getOrElse(k) { k * 30f } }
     }
 
     /** Perceived position (0..360, in "wheel color" units) → app hue. */
@@ -53,12 +56,15 @@ data class Calibration(
         val p = ((perceived % 360f) + 360f) % 360f
         val k = floor(p / 30f).toInt().coerceIn(0, 11)
         val f = (p - k * 30f) / 30f
-        return warpX[k] + (warpX[k + 1] - warpX[k]) * f
+        val h = warpX[k] + (warpX[k + 1] - warpX[k]) * f
+        return ((h % 360f) + 360f) % 360f
     }
 
     /** App hue → perceived position (inverse of [appOf]). */
     fun perceivedOf(appHue: Float): Float {
-        val h = ((appHue % 360f) + 360f) % 360f
+        var h = ((appHue % 360f) + 360f) % 360f
+        if (h < warpX[0]) h += 360f
+        if (h >= warpX[12]) h -= 360f
         var k = 0
         while (k < 11 && warpX[k + 1] <= h) k++
         val span = (warpX[k + 1] - warpX[k]).coerceAtLeast(1e-3f)
@@ -203,6 +209,8 @@ data class Calibration(
         val NO_SHIFT: List<Float> = List(12) { 0f }
         val NO_PACE: List<Float> = List(12) { 1f }
         val NO_WARP: List<Float> = List(12) { it * 30f }
+        /** how far (degrees) the "really red" point may sit from hue 0 */
+        const val RED_RANGE = 25f
         const val MAX_SHIFT_DEG = 40f
         const val MIN_GAP_DEG = 8f
 
