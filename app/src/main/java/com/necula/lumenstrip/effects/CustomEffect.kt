@@ -90,7 +90,7 @@ data class CustomEffect(
     }
 }
 
-private const val BUILTIN_VERSION = 6
+private const val BUILTIN_VERSION = 7
 
 /** category + series of built-in effects (also tags ones saved before categories existed) */
 private val BUILTIN_TAGS: Map<String, Pair<String, String?>> = buildMap {
@@ -104,7 +104,7 @@ private val BUILTIN_TAGS: Map<String, Pair<String, String?>> = buildMap {
     a("Edgerunners", "Night City", "Lucy's Moon", "Arasaka")
     g("Overwatch", "Payload")
     g("Wuthering Waves", "Tacet Field", "Hiyuki", "Augusta", "Iuno", "Hsin", "Aemeath", "Lucilla", "Changli")
-    g("Elden Ring", "Nightreign")
+    g("Elden Ring", "Nightreign", "Grace at Dusk")
     a("Call of the Night", "Nazuna's Night")
     g("Street Fighter", "Hadoken", "Juri", "Manon", "Mai", "Cammy", "Chun-Li")
     a("Chainsaw Man", "Chainsaw Devil")
@@ -113,7 +113,7 @@ private val BUILTIN_TAGS: Map<String, Pair<String, String?>> = buildMap {
     a("JJK", "Hollow Purple", "Malevolent Shrine", "Black Flash")
     g("K/DA", "K/DA POP/STARS", "K/DA ALL OUT", "K/DA Firestarter")
     g("Ghost of Tsushima", "Golden Forest", "Maple Field", "Guiding Wind")
-    g("Stellar Blade", "Eve", "Naytiba", "Ship Garden")
+    g("Stellar Blade", "Eve", "Naytiba", "Vermillion Garden")
     g("Dark Souls 3", "Bonfire", "Abyss Watchers", "Soul of Cinder")
 }
 
@@ -183,6 +183,38 @@ class EffectStore(context: Context) {
                 if (f != null && old[e.name] == e.colors) e.copy(colors = f.colors, durations = f.durations) else e
             }
         }
+        if (ver < 7) {
+            // second round of palette fixes; renames keep the user's own copies untouched
+            val all = (packFandom() + packFandom2() + packV2()).associateBy { it.name }
+            val now = System.currentTimeMillis()
+            val oldNightreign = listOf(0x2A1AFF, 0x8A2BFF, 0xFFB040)
+            val oldShipGarden = listOf(0x40E070, 0xFFD890, 0x60C8FF, 0x20C060)
+            val recolor = mapOf(
+                "Aemeath" to listOf(0xFF5FB0, 0xFFE6B0, 0x8A50FF),
+                "Juri" to listOf(0x9A00FF, 0xFF2DAA),
+                "Manon" to listOf(0x60C8FF, 0xFF7AB0, 0xFFF0E0, 0xFFC040),
+                "K/DA POP/STARS" to listOf(0x8A2BFF, 0xFF3FA4, 0xFFC040),
+                "Vaporwave" to listOf(0xFF71CE, 0x01CDFE, 0x05FFA1, 0xB967FF, 0xFFFB96),
+            )
+            list = list.map { e ->
+                when {
+                    // old Nightreign lives on as "Grace at Dusk"; a new, deeper Nightreign is added below
+                    e.name == "Nightreign" && e.colors == oldNightreign ->
+                        e.copy(name = "Grace at Dusk", category = CustomEffect.CAT_GAMES, series = "Elden Ring")
+                    e.name == "Ship Garden" && e.colors == oldShipGarden -> {
+                        val f = all.getValue("Vermillion Garden")
+                        e.copy(name = f.name, colors = f.colors, stepMs = f.stepMs, durations = f.durations)
+                    }
+                    recolor[e.name] == e.colors -> {
+                        val f = all.getValue(e.name)
+                        e.copy(colors = f.colors, transition = f.transition, stepMs = f.stepMs, durations = f.durations)
+                    }
+                    else -> e
+                }
+            }
+            val names = list.map { it.name }.toSet()
+            list = packFandom().filter { it.name == "Nightreign" && it.name !in names }.tagged(now) + list
+        }
         if (ver < BUILTIN_VERSION) {
             save(list)
             prefs.edit().putInt("builtin_version", BUILTIN_VERSION).apply()
@@ -201,15 +233,16 @@ class EffectStore(context: Context) {
             transition = Transition.FADE, stepMs = 6000, icon = "night"),
         CustomEffect(name = "Hsin", colors = listOf(0xEAF0FF, 0xE0102A, 0xFFA030, 0x8A3CFF),
             transition = Transition.FADE, stepMs = 6000, icon = "night"),
-        CustomEffect(name = "Aemeath", colors = listOf(0xFF5FB0, 0xFFE6B0, 0x8A50FF),
+        CustomEffect(name = "Aemeath", colors = listOf(0xFF2D90, 0xFFC860, 0x7A2DFF),
             transition = Transition.FADE, stepMs = 5000, icon = "star"),
         CustomEffect(name = "Lucilla", colors = listOf(0x00E0FF, 0xE8FAFF, 0x1050FF),
             transition = Transition.FADE, stepMs = 6000, icon = "snow"),
         CustomEffect(name = "Changli", colors = listOf(0xFF1A00, 0xFFA000),
             transition = Transition.FLICKER, stepMs = 220, icon = "fire"),
-        CustomEffect(name = "Juri", colors = listOf(0x9A00FF, 0xFF2DAA),
-            transition = Transition.BREATHE, stepMs = 3000, icon = "bolt"),
-        CustomEffect(name = "Manon", colors = listOf(0x60C8FF, 0xFF7AB0, 0xFFF0E0, 0xFFC040),
+        CustomEffect(name = "Juri", colors = listOf(0x7000FF, 0xFF1A8C, 0xB000FF, 0x3A0090),
+            transition = Transition.FADE, stepMs = 3000, icon = "bolt",
+            durations = listOf(2500, 2000, 2500, 1500)),
+        CustomEffect(name = "Manon", colors = listOf(0x30B0FF, 0xFF3D8C, 0xFFE8D0, 0xFFB000),
             transition = Transition.FADE, stepMs = 5000, icon = "star"),
         CustomEffect(name = "Mai", colors = listOf(0xFF0020, 0xFF6A00),
             transition = Transition.FLICKER, stepMs = 200, icon = "fire"),
@@ -224,7 +257,7 @@ class EffectStore(context: Context) {
             transition = Transition.BREATHE, stepMs = 3500, icon = "fire"),
         CustomEffect(name = "Black Flash", colors = listOf(0xFF0010, 0xFF2040),
             transition = Transition.STROBE, stepMs = 900, icon = "bolt"),
-        CustomEffect(name = "K/DA POP/STARS", colors = listOf(0x8A2BFF, 0xFF3FA4, 0xFFC040),
+        CustomEffect(name = "K/DA POP/STARS", colors = listOf(0x7A00FF, 0xFF1FA0, 0x0080FF, 0xFFC040),
             transition = Transition.FADE, stepMs = 3500, icon = "star"),
         CustomEffect(name = "K/DA ALL OUT", colors = listOf(0xFF4FC0, 0x00E5FF, 0x8A40FF),
             transition = Transition.FADE, stepMs = 3500, icon = "palette"),
@@ -238,8 +271,8 @@ class EffectStore(context: Context) {
             transition = Transition.FADE, stepMs = 5000, icon = "star"),
         CustomEffect(name = "Naytiba", colors = listOf(0xFF0020, 0x8A00FF),
             transition = Transition.FLICKER, stepMs = 200, icon = "bolt"),
-        CustomEffect(name = "Ship Garden", colors = listOf(0x40E070, 0xFFD890, 0x60C8FF, 0x20C060),
-            transition = Transition.FADE, stepMs = 7000, icon = "spa"),
+        CustomEffect(name = "Vermillion Garden", colors = listOf(0xFF3A10, 0xFF7A30, 0x40D060, 0xFFB060),
+            transition = Transition.FADE, stepMs = 6000, icon = "spa"),
         CustomEffect(name = "K/DA Firestarter", colors = listOf(0x3A00B0, 0xFF0090, 0xFF1A00, 0xFF7A00, 0xFFC800),
             transition = Transition.FADE, stepMs = 2500, icon = "fire",
             durations = listOf(2200, 1800, 2200, 1800, 1400)),
@@ -268,7 +301,10 @@ class EffectStore(context: Context) {
             transition = Transition.FADE, stepMs = 5000, icon = "game"),
         CustomEffect(name = "Tacet Field", colors = listOf(0x00E0C8, 0x2060FF, 0xFFC040),
             transition = Transition.FADE, stepMs = 5000, icon = "water"),
-        CustomEffect(name = "Nightreign", colors = listOf(0x2A1AFF, 0x8A2BFF, 0xFFB040),
+        CustomEffect(name = "Nightreign", colors = listOf(0x1500FF, 0x6A00FF, 0x0040FF, 0xFF9A00),
+            transition = Transition.FADE, stepMs = 6000, icon = "night",
+            durations = listOf(7000, 6000, 6000, 4000)),
+        CustomEffect(name = "Grace at Dusk", colors = listOf(0x2A1AFF, 0x8A2BFF, 0xFFB040),
             transition = Transition.FADE, stepMs = 7000, icon = "night",
             durations = listOf(8000, 7000, 5000)),
         CustomEffect(name = "Nazuna's Night", colors = listOf(0x6B2CFF, 0xFF3FA4, 0xFFA040),
@@ -289,7 +325,7 @@ class EffectStore(context: Context) {
         CustomEffect(name = "Starry Night", colors = listOf(0x0B1D6B, 0xD8E4FF, 0x2541FF, 0x0B1D6B, 0xFFF4C8),
             transition = Transition.FADE, stepMs = 2000, icon = "star",
             durations = listOf(3500, 450, 3000, 2500, 450)),
-        CustomEffect(name = "Vaporwave", colors = listOf(0xFF71CE, 0x01CDFE, 0x05FFA1, 0xB967FF, 0xFFFB96),
+        CustomEffect(name = "Vaporwave", colors = listOf(0xFF2DB8, 0x00C8FF, 0x00FF8A, 0x9A2DFF, 0xFFF04A),
             transition = Transition.FADE, stepMs = 2000, icon = "palette"),
         CustomEffect(name = "Northern Lights", colors = listOf(0x00FF9F, 0x00B8FF, 0x8000FF, 0x00FF5A),
             transition = Transition.FADE, stepMs = 3000, icon = "night",
