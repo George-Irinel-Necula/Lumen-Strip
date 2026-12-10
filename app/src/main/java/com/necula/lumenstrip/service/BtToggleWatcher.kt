@@ -13,15 +13,24 @@ import com.necula.lumenstrip.LumenApplication
  * Only looks at clicks whose label mentions Bluetooth; nothing is stored or sent anywhere.
  */
 class BtToggleWatcher : AccessibilityService() {
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        com.necula.lumenstrip.DebugLog.log("Toggle helper: running")
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val e = event ?: return
         if (e.eventType != AccessibilityEvent.TYPE_VIEW_CLICKED) return
+        val pkg = e.packageName?.toString() ?: "?"
         val label = buildString {
             e.contentDescription?.let { append(it).append(' ') }
             e.text?.forEach { append(it).append(' ') }
-        }
+        }.trim()
+        val systemUi = pkg.contains("systemui", true) || pkg.contains("oplus", true) || pkg.contains("coloros", true)
+        // log taps in the notification bar / control center only (to learn how the tile is labeled)
+        if (systemUi) com.necula.lumenstrip.DebugLog.log("Toggle helper: tap in $pkg [${e.className}] \"${label.take(60)}\"")
         if (!label.contains("bluetooth", ignoreCase = true)) return
-        (application as LumenApplication).controller.onBluetoothToggleTapped(e.packageName?.toString() ?: "?")
+        (application as LumenApplication).controller.onBluetoothToggleTapped(pkg)
     }
 
     override fun onInterrupt() = Unit
