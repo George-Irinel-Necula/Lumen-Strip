@@ -50,8 +50,11 @@ class BtOffActivity : ComponentActivity() {
         lifecycleScope.launch {
             delay(800) // Bluetooth takes a moment to start shutting down
             if (vm.ble.isBluetoothOn) {
-                DebugLog.log("BT-off shortcut: Bluetooth still on after the prompt (result ${r.resultCode})")
-                vm.cancelBtOffShortcut()
+                // the popup didn't turn it off (not supported on this phone, or dismissed):
+                // the lights are already set, so open the Bluetooth page for one more tap
+                DebugLog.log("BT-off shortcut: Bluetooth still on after the prompt (result ${r.resultCode}), opening Bluetooth settings")
+                Toast.makeText(this@BtOffActivity, "Lights are set. Now switch Bluetooth off here.", Toast.LENGTH_LONG).show()
+                runCatching { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
             } else {
                 DebugLog.log("BT-off shortcut: Bluetooth turned off")
             }
