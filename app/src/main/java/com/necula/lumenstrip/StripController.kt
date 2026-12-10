@@ -248,6 +248,7 @@ class StripController(
 
     /** Used by Bluetooth-off: just remember the color, sending is done by the hub. */
     fun markColor(rgb: Int) {
+        cancelTransition()
         engine.stop()
         activeHw = null
         power = true

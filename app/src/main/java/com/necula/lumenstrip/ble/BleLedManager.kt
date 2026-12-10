@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -327,6 +328,16 @@ class BleLedManager(private val context: Context, private val scope: CoroutineSc
     /** Write right now, skipping the queue (used when Bluetooth is about to shut down). */
     fun sendNow(address: String, data: ByteArray): Boolean = links_[address]?.writeRaw(data) == true
 
+    /** While true, the normal writers send nothing (Bluetooth is shutting down, see [sendUrgent]). */
+    @Volatile var frozen = false
+
+    /**
+     * Blocking write for the last moments before Bluetooth dies: keeps retrying while the
+     * radio is busy and waits for the controller's confirmation, so writes don't collide.
+     */
+    fun sendUrgent(address: String, data: ByteArray, timeoutMs: Long = 300): Boolean =
+        links_[address]?.writeUrgent(data, timeoutMs) == true
+
     // -------------------------------------------------------------------- link
 
     private inner class Link(val address: String) {
@@ -481,6 +492,7 @@ class BleLedManager(private val context: Context, private val scope: CoroutineSc
             writerJob?.cancel()
             writerJob = scope.launch(Dispatchers.IO) {
                 while (isActive) {
+                    if (frozen) { delay(50); continue }
                     val next = commandQueue.poll() ?: pollLatest()
                     if (next != null) {
                         writeDone.tryReceive() // drop a stale ack
@@ -516,6 +528,19 @@ class BleLedManager(private val context: Context, private val scope: CoroutineSc
                     try { gatt?.readRemoteRssi() } catch (_: Exception) { }
                 }
             }
+        }
+
+        fun writeUrgent(data: ByteArray, timeoutMs: Long): Boolean {
+            val end = android.os.SystemClock.uptimeMillis() + timeoutMs
+            writeDone.tryReceive()
+            while (android.os.SystemClock.uptimeMillis() < end) {
+                if (writeRaw(data)) {
+                    if (lastWriteNeedsAck) runBlocking { withTimeoutOrNull(120) { writeDone.receive() } }
+                    return true
+                }
+                Thread.sleep(15)
+            }
+            return false
         }
 
         @Suppress("DEPRECATION")

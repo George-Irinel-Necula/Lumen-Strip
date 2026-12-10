@@ -617,20 +617,21 @@ class LedController(private val app: Application, private val scope: CoroutineSc
         if (!btOffEnabled) return
         val addrs = ble.connectedAddresses()
         if (addrs.isEmpty()) return
-        // Tiny window before the radio dies: stop effects and fire the color right away.
+        // Tiny window before the radio dies: freeze everything else (effects, fades, RSSI
+        // writes) so nothing collides, then push the color, power on, and the color again.
+        ble.frozen = true
         activeTargets().forEach { it.markColor(btOffColor) }
         addrs.forEach { a ->
-            val v = variantFor(a)
             ble.clearLatest(a, StripController.KEY_COLOR)
-            ble.sendNow(a, LedProtocol.power(true, v))
-            ble.sendNow(a, colorBytes(a, btOffColor))
+            ble.sendUrgent(a, colorBytes(a, btOffColor))
         }
-        Thread.sleep(30)
-        addrs.forEach { a -> ble.sendNow(a, colorBytes(a, btOffColor)) }
+        addrs.forEach { a -> ble.sendUrgent(a, LedProtocol.power(true, variantFor(a)), 200) }
+        addrs.forEach { a -> ble.sendUrgent(a, colorBytes(a, btOffColor), 200) }
     }
 
     private fun onBluetoothOn() {
         btShuttingDown = false
+        ble.frozen = false
         away = false
         if (ble.hasPermissions()) ble.connectSaved(background = true)
     }
