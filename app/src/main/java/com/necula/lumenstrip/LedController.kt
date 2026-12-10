@@ -254,12 +254,33 @@ class LedController(private val app: Application, private val scope: CoroutineSc
      * LEDs. Calibration therefore only decides what each color looks like, never how the
      * fade travels between them.
      */
-    fun fadeBytes(address: String, from: Int, to: Int, t: Float): ByteArray {
+    fun fadeBytes(address: String, from: Int, to: Int, t: Float, wheel: Boolean): ByteArray {
         if (t <= 0f || from == to) return colorBytes(address, from)
         if (t >= 1f) return colorBytes(address, to)
         val cal = calibrationFor(address)
-        val c = EffectEngine.mixLed(cal.apply(from), cal.apply(to), t)
-        return LedProtocol.color(c, variantFor(address), colorOrderFor(address))
+        val path: (Float) -> Int = if (wheel) {
+            { u -> cal.apply(EffectEngine.hueMix(from, to, u)) }
+        } else {
+            val a = cal.apply(from)
+            val b = cal.apply(to)
+            ({ u -> EffectEngine.mixLed(a, b, u) })
+        }
+        // space the steps by how they actually look on THIS strip (its calibration + LED
+        // brightness differences), so the visible change is steady: no pauses, no rushes
+        val table = synchronized(paceCache) {
+            paceCache.getOrPut(PaceKey(cal, from, to, wheel)) {
+                com.necula.lumenstrip.effects.Perceptual.paceTable(path, com.necula.lumenstrip.effects.Perceptual::oklabLed)
+            }
+        }
+        val u = com.necula.lumenstrip.effects.Perceptual.remap(table, t)
+        return LedProtocol.color(path(u), variantFor(address), colorOrderFor(address))
+    }
+
+    private data class PaceKey(val cal: Calibration, val from: Int, val to: Int, val wheel: Boolean)
+
+    /** small LRU cache of pacing tables (one per strip calibration + color pair) */
+    private val paceCache = object : LinkedHashMap<PaceKey, FloatArray>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<PaceKey, FloatArray>?) = size > 96
     }
 
     fun saveCalibration(address: String, order: ColorOrder, cal: Calibration) {

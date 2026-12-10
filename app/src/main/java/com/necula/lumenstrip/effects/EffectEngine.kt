@@ -27,7 +27,7 @@ import kotlin.random.Random
  */
 class EffectEngine(
     private val scope: CoroutineScope,
-    private val output: (from: Int, to: Int, t: Float) -> Unit,
+    private val output: (from: Int, to: Int, t: Float, wheel: Boolean) -> Unit,
 ) {
     private var job: Job? = null
 
@@ -61,17 +61,19 @@ class EffectEngine(
 
     private fun emit(c: Int) = emitFade(c, c, 0f)
 
-    private fun emitFade(from: Int, to: Int, t: Float) {
+    private fun emitFade(from: Int, to: Int, t: Float, wheel: Boolean = false) {
         val tt = t.coerceIn(0f, 1f)
         _liveColor.value = when {
             tt <= 0f -> from
             tt >= 1f -> to
+            wheel -> hueMix(from, to, tt)
             else -> lerp(from, to, tt)
         }
-        val key = (from.toLong() shl 40) xor (to.toLong() shl 12) xor (tt * 1000f).roundToInt().toLong()
+        val key = (from.toLong() shl 40) xor (to.toLong() shl 12) xor
+            ((tt * 1000f).roundToInt().toLong() shl 1) xor (if (wheel) 1L else 0L)
         if (key == lastKey) return // nothing changed, save a Bluetooth packet
         lastKey = key
-        output(from, to, tt)
+        output(from, to, tt, wheel)
     }
 
     /** Updates per second sent to the strip (user setting, 5..25). Lower = less battery. */
@@ -96,7 +98,7 @@ class EffectEngine(
                     val wheel = isVivid(from) && isVivid(to)
                     for (f in 0..frames) {
                         val t = f / frames.toFloat()
-                        if (wheel) emit(hueMix(from, to, t)) else emitFade(from, to, t)
+                        emitFade(from, to, t, wheel)
                         delay(frame)
                     }
                 }
@@ -160,20 +162,14 @@ class EffectEngine(
             return android.graphics.Color.HSVToColor(floatArrayOf(h, s, v)) and 0xFFFFFF
         }
 
-        /** How different two colors look (roughly degrees around the wheel). */
+        /** How different the fade from a to b looks (perceptual path length in OKLab). */
         fun colorDistance(a: Int, b: Int): Float {
-            if (isVivid(a) && isVivid(b)) {
-                val x = hsv(a)
-                val y = hsv(b)
-                var d = kotlin.math.abs(y[0] - x[0])
-                if (d > 180f) d = 360f - d
-                return d + 60f * kotlin.math.abs(y[2] - x[2])
-            }
-            fun ch(c: Int, s: Int) = sqrt(((c shr s) and 0xff) / 255f)
-            val dr = ch(a, 16) - ch(b, 16)
-            val dg = ch(a, 8) - ch(b, 8)
-            val db = ch(a, 0) - ch(b, 0)
-            return 180f * sqrt((dr * dr + dg * dg + db * db) / 3f)
+            val wheel = isVivid(a) && isVivid(b)
+            val table = Perceptual.paceTable(
+                { u -> if (wheel) hueMix(a, b, u) else lerp(a, b, u) },
+                Perceptual::oklabApp,
+            )
+            return Perceptual.length(table)
         }
 
         /**
