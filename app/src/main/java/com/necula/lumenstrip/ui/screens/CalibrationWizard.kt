@@ -1,5 +1,6 @@
 package com.necula.lumenstrip.ui.screens
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -42,6 +43,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -108,10 +110,17 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
     val pace = remember { mutableStateListOf<Float>().apply { addAll(start.pace) } }
     var paceSel by remember { mutableIntStateOf(4) } // start on Green
     var loopSec by remember { mutableFloatStateOf(14f) } // test rainbow: seconds per full loop
-    var focusMode by remember { mutableStateOf(false) } // true = fade around the selected color only
+    var focusMode by remember { mutableStateOf(false) } // (unused now)
+    val warp = remember { mutableStateListOf<Float>().apply { addAll(start.timeWarp) } }
+    var tapPhase by remember { mutableIntStateOf(0) } // 0 = preview, 1 = countdown, 2 = tapping, 3 = done
+    var countdown by remember { mutableIntStateOf(3) }
+    val taps = remember { mutableStateListOf<Long>() }
+    var runStart by remember { mutableLongStateOf(0L) }
+    var tapLoopSec by remember { mutableFloatStateOf(26f) }
+    var tapResult by remember { mutableStateOf<String?>(null) }
     var focusSec by remember { mutableFloatStateOf(1f) } // around-color test: seconds per transition
 
-    fun cal() = Calibration(gr, gg, gb, gamma, temp, tint, shift.toList(), lowR, lowG, lowB, Calibration.NO_PACE)
+    fun cal() = Calibration(gr, gg, gb, gamma, temp, tint, shift.toList(), lowR, lowG, lowB, Calibration.NO_PACE, warp.toList())
     fun nudge(dTemp: Float, dTint: Float) {
         temp = (temp + dTemp).coerceIn(-1f, 1f)
         tint = (tint + dTint).coerceIn(-1f, 1f)
@@ -138,56 +147,57 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
         }
     }
 
-    // step 7: a slow test rainbow through the 12 wheel colors, paced with the current settings
+    // step 7: preview rainbow with the timing map, or the tap test itself
     val calNow by rememberUpdatedState(cal())
     val orderNow by rememberUpdatedState(order)
     val loopNow by rememberUpdatedState(loopSec)
-    val focusNow by rememberUpdatedState(focusMode)
-    val focusSecNow by rememberUpdatedState(focusSec)
-    val selNow by rememberUpdatedState(paceSel)
-    LaunchedEffect(step == 7) {
+    val tapLoopNow by rememberUpdatedState(tapLoopSec)
+    LaunchedEffect(step == 7, tapPhase) {
         if (step != 7) return@LaunchedEffect
         val anchors = (0 until 12).map { anchorColor(it) }
-        var seg = 0
-        var focusStep = 0
-        var lastSel = -1
-        while (true) {
-            val c = calNow
-            val lens = (0 until 12).map { vm.paceDistance(null, anchors[it], anchors[(it + 1) % 12], c) }
-            val avg = (lens.sum() / 12f).coerceAtLeast(1e-4f)
-            val from: Int
-            val to: Int
-            val ms: Long
-            if (focusNow) {
-                // back and forth: previous → selected → next → selected → previous …
-                val s = selNow
-                if (s != lastSel) { focusStep = 0; lastSel = s }
-                val prev = (s + 11) % 12
-                val next = (s + 1) % 12
-                val pair = when (focusStep % 4) {
-                    0 -> prev to s
-                    1 -> s to next
-                    2 -> next to s
-                    else -> s to prev
+        when (tapPhase) {
+            1 -> {
+                for (k in 3 downTo 1) {
+                    countdown = k
+                    vm.sendLedColor(address, vm.tapTestColor(calNow, 0f), orderNow)
+                    delay(1000L)
                 }
-                from = anchors[pair.first]
-                to = anchors[pair.second]
-                // the segment's own length (incl. your pacing) compared to an average segment
-                val segIdx = if ((pair.second - pair.first + 12) % 12 == 1) pair.first else pair.second
-                ms = (focusSecNow * 1000f * lens[segIdx] / avg).toLong().coerceAtLeast(80L)
-                focusStep++
-            } else {
-                lastSel = -1
-                from = anchors[seg]
-                to = anchors[(seg + 1) % 12]
-                ms = (loopNow * 1000f * lens[seg] / (avg * 12f)).toLong().coerceAtLeast(80L)
-                seg = (seg + 1) % 12
+                taps.clear()
+                runStart = SystemClock.uptimeMillis()
+                tapPhase = 2
             }
-            val frames = (ms / 40L).toInt().coerceAtLeast(1)
-            for (f in 0..frames) {
-                vm.sendLedColor(address, vm.fadeColorWith(calNow, from, to, f / frames.toFloat(), true), orderNow)
-                delay(40L)
-                if (focusNow && selNow != lastSel) break // switched color: jump to it right away
+            2 -> {
+                val loopMs = tapLoopNow * 1000f
+                while (true) {
+                    val el = SystemClock.uptimeMillis() - runStart
+                    if (el > loopMs + 800f || taps.size >= 11) break
+                    vm.sendLedColor(address, vm.tapTestColor(calNow, 360f * el / loopMs), orderNow)
+                    delay(30L)
+                }
+                if (taps.size >= 11) {
+                    // where (in raw hue) each color appeared to you, minus a typical reaction time
+                    val xs = FloatArray(12)
+                    for (k in 1..11) xs[k] = 360f * ((taps[k - 1] - runStart - REACTION_MS).toFloat() / loopMs)
+                    for (k in 1..11) xs[k] = xs[k].coerceIn(xs[k - 1] + 3f, 360f - 3f * (12 - k))
+                    for (k in 0..11) warp[k] = xs[k]
+                    tapResult = "Timing measured. The strip now plays your new timing."
+                } else {
+                    tapResult = "Missed some colors (${taps.size}/11 taps). Try again, maybe a bit slower."
+                }
+                tapPhase = 3
+            }
+            else -> {
+                // preview: equal time per color using the timing map
+                var seg = 0
+                while (true) {
+                    val ms = (loopNow * 1000f / 12f).toLong().coerceAtLeast(80L)
+                    val frames = (ms / 40L).toInt().coerceAtLeast(1)
+                    for (f in 0..frames) {
+                        vm.sendLedColor(address, vm.fadeColorWith(calNow, anchors[seg], anchors[(seg + 1) % 12], f / frames.toFloat(), true), orderNow)
+                        delay(40L)
+                    }
+                    seg = (seg + 1) % 12
+                }
             }
         }
     }
@@ -267,7 +277,7 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                         }
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(onClick = { step = 7 }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Just check fades")
+                            Text("Just set fade timing (tap test)")
                         }
                         TextButton(onClick = { vm.resetCalibration(address); close() }) {
                             Text(
@@ -497,82 +507,87 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                     Body("Typical values are 5–20%. Leave a color at 0% if it glows right from the start.")
                 }
                 7 -> {
-                    Title("Step 6 · Check the fades")
-                    Body(
-                        "Your strip is playing a test rainbow. If a color looks wrong while it fades, tap it below and " +
-                            "choose Fix this color: it's the color match that needs a touch."
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Row(
-                        Modifier.clip(RoundedCornerShape(50)).background(Surface1).padding(4.dp)
-                    ) {
-                        listOf(false to "Whole rainbow", true to "Around ${Calibration.ANCHORS[paceSel]}").forEach { (mode, label) ->
-                            val sel = mode == focusMode
+                    Title("Step 6 · Fade timing")
+                    when (tapPhase) {
+                        1 -> {
+                            Spacer(Modifier.height(20.dp))
+                            Text("Get ready… $countdown", style = MaterialTheme.typography.displaySmall)
+                            Body("The strip is red. When the rainbow starts, tap the moment the strip looks like the color shown.")
+                        }
+                        2 -> {
+                            val k = (taps.size + 1).coerceAtMost(11)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Tap when the strip looks", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                                Text("${taps.size} / 11", style = MaterialTheme.typography.labelLarge, color = Violet)
+                            }
+                            Spacer(Modifier.height(8.dp))
                             Box(
-                                Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(if (sel) Surface2 else Color.Transparent)
-                                    .clickable { focusMode = mode }
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                            ) { Text(label, style = MaterialTheme.typography.labelLarge, color = if (sel) Color.White else TextLo) }
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    if (focusMode) {
-                        val prevName = Calibration.ANCHORS[(paceSel + 11) % 12].lowercase()
-                        val nextName = Calibration.ANCHORS[(paceSel + 1) % 12].lowercase()
-                        Text(
-                            "Fading $prevName → ${Calibration.ANCHORS[paceSel].lowercase()} → $nextName and back.",
-                            style = MaterialTheme.typography.bodySmall, color = TextLo,
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Transition time", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-                            Text(
-                                "%.1f s".format(focusSec),
-                                style = MaterialTheme.typography.labelLarge, color = Violet, fontFamily = FontFamily.Monospace,
-                            )
-                        }
-                        Slider(
-                            value = focusSec,
-                            onValueChange = { focusSec = it },
-                            valueRange = 0.3f..4f,
-                            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Violet, inactiveTrackColor = Surface3),
-                        )
-                    } else {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Test speed", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-                            Text(
-                                "${loopSec.roundToInt()} s per loop",
-                                style = MaterialTheme.typography.labelLarge, color = Violet, fontFamily = FontFamily.Monospace,
-                            )
-                        }
-                        Slider(
-                            value = loopSec,
-                            onValueChange = { loopSec = it },
-                            valueRange = 4f..40f,
-                            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Violet, inactiveTrackColor = Surface3),
-                        )
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    (0 until 12).chunked(6).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 10.dp)) {
-                            row.forEach { i ->
-                                Box(
-                                    Modifier
-                                        .weight(1f)
-                                        .aspectRatio(1f)
-                                        .clip(CircleShape)
-                                        .background(anchorColor(i).toComposeColor())
-                                        .border(if (i == paceSel) 3.dp else 0.dp, Color.White, CircleShape)
-                                        .clickable { paceSel = i; focusMode = true }
+                                Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(24.dp))
+                                    .background(anchorColor(k).toComposeColor()),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    Calibration.ANCHORS[k].uppercase(),
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    color = Color.Black.copy(alpha = 0.7f),
                                 )
+                            }
+                            Spacer(Modifier.height(16.dp))
+                            Button(
+                                onClick = { if (taps.size < 11) taps.add(SystemClock.uptimeMillis()) },
+                                modifier = Modifier.fillMaxWidth().height(150.dp),
+                                shape = RoundedCornerShape(28.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Violet),
+                            ) { Text("TAP", style = MaterialTheme.typography.displaySmall) }
+                            Row {
+                                TextButton(onClick = { if (taps.isNotEmpty()) taps.removeAt(taps.lastIndex) }) { Text("Undo last tap", color = TextLo) }
+                                Spacer(Modifier.weight(1f))
+                                TextButton(onClick = { tapPhase = 0 }) { Text("Stop", color = TextLo) }
+                            }
+                        }
+                        else -> {
+                            Body(
+                                "Tap along to set the timing: the strip plays a slow rainbow, and you tap the moment it looks like each color. " +
+                                    "From that, every color gets an equal share of the time in fades. About 30 seconds."
+                            )
+                            tapResult?.let {
+                                Spacer(Modifier.height(10.dp))
+                                Text(it, style = MaterialTheme.typography.titleSmall, color = Violet)
+                            }
+                            Spacer(Modifier.height(14.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Tap test speed", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                                Text("${tapLoopSec.roundToInt()} s", style = MaterialTheme.typography.labelLarge, color = Violet, fontFamily = FontFamily.Monospace)
+                            }
+                            Slider(
+                                value = tapLoopSec,
+                                onValueChange = { tapLoopSec = it },
+                                valueRange = 16f..45f,
+                                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Violet, inactiveTrackColor = Surface3),
+                            )
+                            Button(
+                                onClick = { tapResult = null; tapPhase = 1 },
+                                modifier = Modifier.fillMaxWidth().height(52.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Violet),
+                            ) { Text(if (tapResult == null) "Start tap test" else "Run tap test again") }
+                            Spacer(Modifier.height(18.dp))
+                            Text("PREVIEW", style = SectionLabel)
+                            Body("The strip is playing a rainbow with your current timing. Each color should get the same time.")
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Preview speed", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                                Text("${loopSec.roundToInt()} s per loop", style = MaterialTheme.typography.labelLarge, color = Violet, fontFamily = FontFamily.Monospace)
+                            }
+                            Slider(
+                                value = loopSec,
+                                onValueChange = { loopSec = it },
+                                valueRange = 4f..40f,
+                                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Violet, inactiveTrackColor = Surface3),
+                            )
+                            TextButton(onClick = { for (k in 0..11) warp[k] = k * 30f; tapResult = null }) {
+                                Text("Reset timing", color = TextLo)
                             }
                         }
                     }
-                    OutlinedButton(
-                        onClick = { anchor = paceSel; matched.remove(paceSel); step = 5 },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Fix ${Calibration.ANCHORS[paceSel].lowercase()}'s color") }
                 }
                 else -> {
                     Title("All set")
@@ -622,6 +637,9 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
 }
 
 private fun pct(v: Float) = "${(v * 100).toInt()}%"
+
+/** typical time between seeing a change and tapping */
+private const val REACTION_MS = 250L
 
 private fun anchorColor(i: Int): Int =
     android.graphics.Color.HSVToColor(floatArrayOf(i * 30f, 1f, 1f)) and 0xFFFFFF

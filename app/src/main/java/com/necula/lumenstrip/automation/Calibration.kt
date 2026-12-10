@@ -37,7 +37,33 @@ data class Calibration(
      * <1 = less. Tuned by eye in the wizard because every strip / eye sees it differently.
      */
     val pace: List<Float> = NO_PACE,
+    /**
+     * Fade timing measured by tapping along: timeWarp[k] = the app hue (degrees) at which the
+     * strip LOOKS like wheel color k (k × 30°). Fades move evenly through these instead of
+     * through raw hue, so every color gets an equal share of the time.
+     */
+    val timeWarp: List<Float> = NO_WARP,
 ) {
+    private val warpX: FloatArray by lazy {
+        FloatArray(13) { k -> if (k == 0) 0f else if (k == 12) 360f else timeWarp.getOrElse(k) { k * 30f } }
+    }
+
+    /** Perceived position (0..360, in "wheel color" units) → app hue. */
+    fun appOf(perceived: Float): Float {
+        val p = ((perceived % 360f) + 360f) % 360f
+        val k = floor(p / 30f).toInt().coerceIn(0, 11)
+        val f = (p - k * 30f) / 30f
+        return warpX[k] + (warpX[k + 1] - warpX[k]) * f
+    }
+
+    /** App hue → perceived position (inverse of [appOf]). */
+    fun perceivedOf(appHue: Float): Float {
+        val h = ((appHue % 360f) + 360f) % 360f
+        var k = 0
+        while (k < 11 && warpX[k + 1] <= h) k++
+        val span = (warpX[k + 1] - warpX[k]).coerceAtLeast(1e-3f)
+        return k * 30f + 30f * ((h - warpX[k]) / span).coerceIn(0f, 1f)
+    }
     private val hasPace = pace.any { it != 1f }
 
     /** Pacing weight for a (LED) color: blends between the two nearest hues, fades to 1 for pale colors. */
@@ -162,7 +188,7 @@ data class Calibration(
         return if (h < 0) h + 360f else h
     }
 
-    val isDefault: Boolean get() = r == 1f && g == 1f && b == 1f && gamma == 1f && !hasShift && !hasLow && !hasPace
+    val isDefault: Boolean get() = r == 1f && g == 1f && b == 1f && gamma == 1f && !hasShift && !hasLow && !hasPace && timeWarp == NO_WARP
 
     fun toJson(): String = JSONObject()
         .put("r", r.toDouble()).put("g", g.toDouble()).put("b", b.toDouble())
@@ -170,11 +196,13 @@ data class Calibration(
         .put("shift", JSONArray().also { a -> hueShift.forEach { a.put(it.toDouble()) } })
         .put("lowR", lowR.toDouble()).put("lowG", lowG.toDouble()).put("lowB", lowB.toDouble())
         .put("pace", JSONArray().also { a -> pace.forEach { a.put(it.toDouble()) } })
+        .put("twarp", JSONArray().also { a -> timeWarp.forEach { a.put(it.toDouble()) } })
         .toString()
 
     companion object {
         val NO_SHIFT: List<Float> = List(12) { 0f }
         val NO_PACE: List<Float> = List(12) { 1f }
+        val NO_WARP: List<Float> = List(12) { it * 30f }
         const val MAX_SHIFT_DEG = 40f
         const val MIN_GAP_DEG = 8f
 
@@ -195,6 +223,7 @@ data class Calibration(
                 fix,
                 o.optDouble("lowR", 0.0).toFloat(), o.optDouble("lowG", 0.0).toFloat(), o.optDouble("lowB", 0.0).toFloat(),
                 o.optJSONArray("pace")?.takeIf { it.length() == 12 }?.let { p -> List(12) { p.getDouble(it).toFloat() } } ?: NO_PACE,
+                o.optJSONArray("twarp")?.takeIf { it.length() == 12 }?.let { p -> List(12) { p.getDouble(it).toFloat() } } ?: NO_WARP,
             )
         }.getOrDefault(Calibration())
 

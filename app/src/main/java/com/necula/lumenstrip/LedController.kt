@@ -284,17 +284,55 @@ class LedController(private val app: Application, private val scope: CoroutineSc
     fun fadeColorWith(cal: Calibration, from: Int, to: Int, t: Float, wheel: Boolean): Int {
         if (t <= 0f || from == to) return cal.lift(cal.apply(from))
         if (t >= 1f) return cal.lift(cal.apply(to))
-        if (wheel) return cal.lift(cal.apply(EffectEngine.hueMix(from, to, t)))
+        if (wheel) return cal.lift(cal.apply(wheelColor(cal, from, to, t)))
         val u = com.necula.lumenstrip.effects.Perceptual.remap(paceTableFor(cal, from, to), t)
         return cal.lift(ledBlendPath(cal, from, to)(u))
     }
 
+    private fun hsvOf(c: Int): FloatArray {
+        val out = FloatArray(3)
+        android.graphics.Color.colorToHSV(c or 0xFF000000.toInt(), out)
+        return out
+    }
+
+    private fun circ(d: Float): Float = ((d + 540f) % 360f) - 180f
+
+    /** Perceived arc (degrees) from a to b along the shortest way round, using the tap timing map. */
+    private fun perceivedArc(cal: Calibration, a: FloatArray, b: FloatArray): Float {
+        val d = circ(b[0] - a[0])
+        var dp = circ(cal.perceivedOf(b[0]) - cal.perceivedOf(a[0]))
+        if (d != 0f && (dp == 0f || kotlin.math.sign(dp) != kotlin.math.sign(d))) dp = d
+        return dp
+    }
+
+    /** App color at "t of the way" from a to b, moving evenly in perceived position. */
+    private fun wheelColor(cal: Calibration, from: Int, to: Int, t: Float): Int {
+        val a = hsvOf(from)
+        val b = hsvOf(to)
+        val p = cal.perceivedOf(a[0]) + perceivedArc(cal, a, b) * t
+        val h = cal.appOf(p)
+        val s = a[1] + (b[1] - a[1]) * t
+        val v = a[2] + (b[2] - a[2]) * t
+        return android.graphics.Color.HSVToColor(floatArrayOf(h, s, v)) and 0xFFFFFF
+    }
+
     /** How long the fade a→b should take compared to other fades. */
     fun paceDistance(address: String?, a: Int, b: Int, cal: Calibration? = null): Float {
-        val wheel = EffectEngine.isVivid(a) && EffectEngine.isVivid(b)
-        if (wheel) return EffectEngine.colorDistance(a, b) // steady speed around the wheel
         val c = cal ?: address?.let { calibrationFor(it) } ?: Calibration()
+        val wheel = EffectEngine.isVivid(a) && EffectEngine.isVivid(b)
+        if (wheel) {
+            val x = hsvOf(a)
+            val y = hsvOf(b)
+            return kotlin.math.abs(perceivedArc(c, x, y)) + 60f * kotlin.math.abs(y[2] - x[2])
+        }
         return com.necula.lumenstrip.effects.Perceptual.length(paceTableFor(c, a, b))
+    }
+
+    /** One frame of the tap test: raw app hue on the wheel, calibrated but WITHOUT timing map. */
+    fun tapTestColor(cal: Calibration, hue: Float): Int {
+        val c = cal.copy(timeWarp = Calibration.NO_WARP)
+        val rgb = android.graphics.Color.HSVToColor(floatArrayOf(((hue % 360f) + 360f) % 360f, 1f, 1f)) and 0xFFFFFF
+        return c.lift(c.apply(rgb))
     }
 
     /** Send an already-calibrated LED color to one strip (calibration wizard previews). */
