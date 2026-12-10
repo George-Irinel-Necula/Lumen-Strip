@@ -69,6 +69,7 @@ class StripController(
             }
         },
         distance = { a, b -> hub.paceDistance(destinations().firstOrNull(), a, b) },
+        timeWeight = { c -> destinations().firstOrNull()?.let { hub.calibrationFor(it).stepWeight(c) } ?: 1f },
     )
 
     // -------------------------------------------------------------- sending

@@ -79,6 +79,19 @@ data class Calibration(
     }
     private val hasPace = pace.any { it != 1f }
 
+    /**
+     * Extra time for a fade step that starts at [from] (set per section in the wizard, e.g.
+     * Blue → Magenta ×1.6). Only vivid colors; pale/white steps keep ×1.
+     */
+    fun stepWeight(from: Int): Float {
+        if (!hasPace) return 1f
+        val hsv = FloatArray(3)
+        android.graphics.Color.colorToHSV(from or 0xFF000000.toInt(), hsv)
+        if (hsv[1] < 0.4f) return 1f
+        val k = (floor(hsv[0] / 30f + 0.5f).toInt()) % 12
+        return 1f + (pace[k] - 1f) * hsv[1]
+    }
+
     /** Pacing weight for a (LED) color: blends between the two nearest hues, fades to 1 for pale colors. */
     fun paceWeight(c: Int): Float {
         if (!hasPace) return 1f

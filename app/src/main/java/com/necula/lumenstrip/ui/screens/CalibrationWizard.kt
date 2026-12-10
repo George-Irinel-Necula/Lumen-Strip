@@ -141,7 +141,7 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
     var tapResult by remember { mutableStateOf<String?>(null) }
     var focusSec by remember { mutableFloatStateOf(1f) } // around-color test: seconds per transition
 
-    fun cal() = Calibration(gr, gg, gb, gamma, temp, tint, shift.toList(), lowR, lowG, lowB, Calibration.NO_PACE, warp.toList(), even)
+    fun cal() = Calibration(gr, gg, gb, gamma, temp, tint, shift.toList(), lowR, lowG, lowB, pace.toList(), warp.toList(), even)
     fun nudge(dTemp: Float, dTint: Float) {
         temp = (temp + dTemp).coerceIn(-1f, 1f)
         tint = (tint + dTint).coerceIn(-1f, 1f)
@@ -264,7 +264,8 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                 // preview: equal time per color using the timing map
                 var seg = 0
                 while (true) {
-                    val ms = (loopNow * 1000f / 12f).toLong().coerceAtLeast(80L)
+                    val wsum = (0 until 12).sumOf { calNow.stepWeight(anchors[it]).toDouble() }.toFloat()
+                    val ms = (loopNow * 1000f * calNow.stepWeight(anchors[seg]) / wsum).toLong().coerceAtLeast(80L)
                     val frames = (ms / 40L).toInt().coerceAtLeast(1)
                     for (f in 0..frames) {
                         vm.sendLedColor(address, vm.fadeColorWith(calNow, anchors[seg], anchors[(seg + 1) % 12], f / frames.toFloat(), true), orderNow)
@@ -805,6 +806,22 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                                 (fineFrom + 1..12).forEach { a -> AnchorPill(a % 12, a == fineTo) { fineTo = a } }
                             }
                             Spacer(Modifier.height(8.dp))
+                            val secAvg = (fineFrom until fineTo).map { pace[it % 12] }.average().toFloat()
+                            Spacer(Modifier.height(6.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Time for this section", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                                Text("×${"%.1f".format(secAvg)}", style = MaterialTheme.typography.labelLarge, color = Violet, fontFamily = FontFamily.Monospace)
+                            }
+                            Slider(
+                                value = secAvg,
+                                onValueChange = { v -> val r = (v * 10f).roundToInt() / 10f; (fineFrom until fineTo).forEach { pace[it % 12] = r } },
+                                valueRange = 0.5f..2.5f,
+                                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Violet, inactiveTrackColor = Surface3),
+                            )
+                            Text(
+                                "If this stretch changes too much too quickly (even with good timing), give it more time. The rest of the loop gets a bit faster, so the total stays the same. Watch the preview below.",
+                                style = MaterialTheme.typography.bodySmall, color = TextLo, modifier = Modifier.padding(bottom = 6.dp),
+                            )
                             OutlinedButton(
                                 onClick = { tapResult = null; tapPhase = 4 },
                                 modifier = Modifier.fillMaxWidth(),

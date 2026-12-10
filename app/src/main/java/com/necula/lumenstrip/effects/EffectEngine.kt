@@ -31,6 +31,8 @@ class EffectEngine(
     private val output: (from: Int, to: Int, t: Float, wheel: Boolean, pos: Float) -> Unit,
     /** how long the fade a→b should take relative to others (per-strip pacing); null = default */
     private val distance: ((Int, Int) -> Float)? = null,
+    /** extra time for a fade step starting at a color (calibration "section time"); null = none */
+    private val timeWeight: ((Int) -> Float)? = null,
 ) {
     private var job: Job? = null
 
@@ -92,7 +94,16 @@ class EffectEngine(
 
     private suspend fun runEffect(e: CustomEffect) {
         val cols = e.colors.ifEmpty { listOf(0xFFFFFF) }
-        val lengths = segmentLengths(e, cols, distance)
+        val lengths = segmentLengths(e, cols, distance).let { base ->
+            val tw = timeWeight
+            if (tw == null || e.transition != Transition.FADE || cols.size < 2) base else {
+                // stretch the chosen sections, shrink the rest: the loop keeps its total length
+                val w = cols.map { tw(it).coerceIn(0.3f, 4f) }
+                val weighted = base.mapIndexed { i, l -> l * w[i] }
+                val k = base.sum() / weighted.sum().coerceAtLeast(1f)
+                weighted.map { it * k }
+            }
+        }
         var i = 0
         while (true) {
             val step = (lengths[i % cols.size] / speed.coerceIn(0.25f, 4f)).toLong().coerceAtLeast(60L)
