@@ -24,8 +24,8 @@ data class CustomEffect(
     val durations: List<Int>? = null,
     /** playback speed multiplier (0.25x … 4x), adjustable while playing */
     val speed: Float = 1f,
-    /** fades: give each step time in proportion to how far apart its colors are */
-    val evenPace: Boolean = true,
+    /** fades: give each step time in proportion to how far apart its colors are (off = equal time per color) */
+    val evenPace: Boolean = false,
 ) {
     /** How long color [i] lasts (fade/jump/breathe/strobe step starting at that color). */
     fun lengthOf(i: Int): Int = durations?.getOrNull(i) ?: stepMs
@@ -38,7 +38,7 @@ data class CustomEffect(
         put("stepMs", stepMs)
         durations?.let { d -> put("durations", JSONArray(d)) }
         put("speed", speed.toDouble())
-        put("evenPace", evenPace)
+        put("evenPaceV2", evenPace)
         put("icon", icon)
     }
 
@@ -53,7 +53,8 @@ data class CustomEffect(
                 stepMs = o.optInt("stepMs", 1000),
                 durations = o.optJSONArray("durations")?.let { d -> List(d.length()) { d.getInt(it) } },
                 speed = o.optDouble("speed", 1.0).toFloat().coerceIn(0.25f, 4f),
-                evenPace = o.optBoolean("evenPace", true),
+                // the old "evenPace" (default on) is ignored: equal time per color is the new default
+                evenPace = o.optBoolean("evenPaceV2", false),
                 icon = o.optString("icon", "auto_awesome"),
             )
         }
@@ -68,7 +69,11 @@ data class CustomEffect(
     }
 }
 
-private const val BUILTIN_VERSION = 2
+private const val BUILTIN_VERSION = 3
+
+/** 12 evenly spaced wheel colors (red, orange, yellow, lime, green, spring, cyan, sky, blue, violet, magenta, rose) */
+private val WHEEL_12 = List(12) { android.graphics.Color.HSVToColor(floatArrayOf(it * 30f, 1f, 1f)) and 0xFFFFFF }
+private val OLD_RAINBOW = listOf(0xFF0000, 0xFF7A00, 0xFFE600, 0x00FF3C, 0x00D5FF, 0x2B00FF, 0xC800FF)
 
 class EffectStore(context: Context) {
     private val prefs = context.getSharedPreferences("effects", Context.MODE_PRIVATE)
@@ -86,9 +91,20 @@ class EffectStore(context: Context) {
             List(arr.length()) { CustomEffect.fromJson(arr.getJSONObject(it)) }
         }.getOrElse { defaults() }
         // add new built-in effects from app updates (without touching the user's own)
-        if (prefs.getInt("builtin_version", 1) < 2) {
+        val ver = prefs.getInt("builtin_version", 1)
+        if (ver < 2) {
             val names = list.map { it.name }.toSet()
             list = list + packV2().filter { it.name !in names }
+        }
+        if (ver < 3) {
+            // Rainbow Flow → 12 evenly spaced colors (only if the user never changed its colors)
+            list = list.map { e ->
+                if (e.name == "Rainbow Flow" && e.colors == OLD_RAINBOW && e.durations == null)
+                    e.copy(colors = WHEEL_12, stepMs = (e.stepMs * 7 / 12).coerceAtLeast(200), transition = Transition.FADE)
+                else e
+            }
+        }
+        if (ver < BUILTIN_VERSION) {
             save(list)
             prefs.edit().putInt("builtin_version", BUILTIN_VERSION).apply()
         }
@@ -138,8 +154,8 @@ class EffectStore(context: Context) {
     }
 
     private fun defaults() = listOf(
-        CustomEffect(name = "Rainbow Flow", colors = listOf(0xFF0000, 0xFF7A00, 0xFFE600, 0x00FF3C, 0x00D5FF, 0x2B00FF, 0xC800FF),
-            transition = Transition.FADE, stepMs = 900, icon = "gradient"),
+        CustomEffect(name = "Rainbow Flow", colors = WHEEL_12,
+            transition = Transition.FADE, stepMs = 525, icon = "gradient"),
         CustomEffect(name = "Ocean", colors = listOf(0x0030FF, 0x00B4FF, 0x00FFD0, 0x0060FF),
             transition = Transition.FADE, stepMs = 2200, icon = "waves"),
         CustomEffect(name = "Sunset", colors = listOf(0xFF3000, 0xFF0060, 0x9000FF, 0xFF8000),
