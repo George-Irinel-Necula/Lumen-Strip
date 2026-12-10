@@ -43,6 +43,8 @@ class BtToggleWatcher : AccessibilityService() {
         val saysBt = ids.contains("bluetooth", true) || Regex("""(^|[^a-z])bt([^a-z]|$)""", RegexOption.IGNORE_CASE).containsMatchIn(ids)
         val saysOther = OTHER_TILE.containsMatchIn(ids)
         com.necula.lumenstrip.DebugLog.log("Toggle helper: tile [${ids.take(120)}] bt=$saysBt other=$saysOther")
+        // your phone names the tile "Bluetooth." internally: when the tile can be read, require it
+        if (ids.isNotBlank() && !saysBt) return
         if (saysOther && !saysBt) return
         (application as LumenApplication).controller.onBluetoothToggleTapped(pkg)
     }
