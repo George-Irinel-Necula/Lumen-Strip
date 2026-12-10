@@ -143,6 +143,18 @@ class LedController(private val app: Application, private val scope: CoroutineSc
     fun playCustom(e: CustomEffect) = focused.playCustom(e)
     fun stopEffect() = focused.stopEffect()
 
+    /** Live speed change for the effect that's playing (no restart). */
+    fun setPlayingSpeed(v: Float) {
+        focused.engine.speed = v.coerceIn(0.25f, 4f)
+    }
+
+    /** Save the speed into the playing effect so it's remembered next time. */
+    fun commitPlayingSpeed() {
+        val id = focused.engine.runningId.value ?: return
+        val e = _effects.value.firstOrNull { it.id == id } ?: return
+        saveEffect(e.copy(speed = focused.engine.speed))
+    }
+
     fun setHwSpeedLevel(v: Int) {
         hwSpeed = v.coerceIn(0, 100)
         focused.sendHwSpeed()

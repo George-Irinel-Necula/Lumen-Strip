@@ -13,6 +13,7 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
@@ -32,9 +33,13 @@ class EffectEngine(
     private val _liveColor = MutableStateFlow(0xFFFFFF)
     val liveColor: StateFlow<Int> = _liveColor.asStateFlow()
 
+    /** live playback speed (1 = as designed) */
+    @Volatile var speed: Float = 1f
+
     fun play(effect: CustomEffect) {
         stop()
         lastSent = -1
+        speed = effect.speed
         _runningId.value = effect.id
         job = scope.launch(Dispatchers.Default) { runEffect(effect) }
     }
@@ -67,7 +72,7 @@ class EffectEngine(
         val cols = e.colors.ifEmpty { listOf(0xFFFFFF) }
         var i = 0
         while (true) {
-            val step = e.lengthOf(i % cols.size).coerceAtLeast(60).toLong()
+            val step = (e.lengthOf(i % cols.size) / speed.coerceIn(0.25f, 4f)).toLong().coerceAtLeast(60L)
             val from = cols[i % cols.size]
             val to = cols[(i + 1) % cols.size]
             when (e.transition) {
@@ -75,7 +80,7 @@ class EffectEngine(
                     val frame = frameFor(step)
                     val frames = max(1, (step / frame).toInt())
                     for (f in 0..frames) {
-                        emit(lerp(from, to, f / frames.toFloat()))
+                        emit(mix(from, to, f / frames.toFloat()))
                         delay(frame)
                     }
                 }
@@ -98,7 +103,7 @@ class EffectEngine(
                     for (f in 0..frames) {
                         val t = f / frames.toFloat()
                         val k = ((1 - cos(2 * PI * t)) / 2).toFloat()
-                        emit(scale(from, k))
+                        emit(scale(from, k * k)) // LEDs look too bright at low power, so curve it
                         delay(frame)
                     }
                 }
@@ -114,6 +119,22 @@ class EffectEngine(
 
     companion object {
         private const val FRAME_MS = 40L
+
+        /**
+         * Perceptual crossfade. LEDs look much brighter than their power level at the low end
+         * (20% power ≈ half as bright), so a plain blend makes the next color pop in almost
+         * instantly. Blending in a "perceived" space makes the change look even over time.
+         */
+        fun mix(a: Int, b: Int, t: Float): Int {
+            val tt = t.coerceIn(0f, 1f)
+            fun ch(shift: Int): Int {
+                val x = sqrt(((a shr shift) and 0xff) / 255f)
+                val y = sqrt(((b shr shift) and 0xff) / 255f)
+                val p = x + (y - x) * tt
+                return (p * p * 255f).roundToInt().coerceIn(0, 255)
+            }
+            return (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+        }
 
         fun lerp(a: Int, b: Int, t: Float): Int {
             val tt = t.coerceIn(0f, 1f)

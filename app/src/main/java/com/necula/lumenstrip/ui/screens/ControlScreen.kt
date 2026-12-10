@@ -28,6 +28,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import com.necula.lumenstrip.ui.components.NowPlayingCard
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.TextButton
@@ -163,34 +166,45 @@ fun ControlScreen(vm: LedController) {
 
         Spacer(Modifier.height(16.dp))
 
-        // what's playing right now
-        val playingLabel = when {
-            !vm.power -> "Lights off"
-            running != null -> effects.firstOrNull { it.id == running }?.name ?: "Custom effect"
-            vm.activeHw != null -> HwEffects.all.firstOrNull { it.code == vm.activeHw }?.name ?: "Preset"
-            else -> vm.color.toHex()
-        }
-        Row(
-            Modifier
-                .clip(RoundedCornerShape(50))
-                .background(Surface2)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(Modifier.size(10.dp).clip(CircleShape).background(glow))
-            Spacer(Modifier.width(10.dp))
-            Text(
-                playingLabel,
-                style = MaterialTheme.typography.labelLarge,
-                fontFamily = if (running == null && vm.activeHw == null && vm.power) FontFamily.Monospace else null,
-            )
-            if (running != null) {
-                Spacer(Modifier.width(8.dp))
-                Icon(
-                    Icons.Rounded.Stop, contentDescription = "Stop",
-                    modifier = Modifier.size(20.dp).clip(CircleShape).clickable { vm.stopEffect() },
-                    tint = TextLo,
-                )
+        // what's playing right now: effect/preset card with its speed, or the color + ♡
+        if (vm.power && (running != null || vm.activeHw != null)) {
+            NowPlayingCard(vm)
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Surface2)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(glow))
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        if (vm.power) vm.color.toHex() else "Lights off",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontFamily = if (vm.power) FontFamily.Monospace else null,
+                    )
+                }
+                if (vm.power) {
+                    val isFav = vm.favorites.contains(vm.color)
+                    Spacer(Modifier.width(10.dp))
+                    Box(
+                        Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Surface2)
+                            .clickable { if (isFav) vm.removeFavorite(vm.color) else vm.addFavorite(vm.color) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            contentDescription = if (isFav) "Remove from favorites" else "Add to favorites",
+                            tint = if (isFav) MaterialTheme.colorScheme.primary else TextLo,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
             }
         }
 
@@ -268,19 +282,10 @@ fun ControlScreen(vm: LedController) {
                 Text("Tap the colors you want to delete", style = MaterialTheme.typography.bodySmall, color = TextLo)
                 Spacer(Modifier.height(10.dp))
             }
+            if (vm.favorites.isEmpty()) {
+                Text("Tap ♡ next to a color to save it here.", style = MaterialTheme.typography.bodySmall, color = TextLo)
+            }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (!deleting) {
-                    item {
-                        Box(
-                            Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .border(1.5.dp, Surface3, CircleShape)
-                                .clickable { vm.addFavorite(vm.color) },
-                            contentAlignment = Alignment.Center,
-                        ) { Icon(Icons.Rounded.Add, "Save current color", tint = TextLo) }
-                    }
-                }
                 items(vm.favorites.toList(), key = { it }) { c ->
                     val marked = c in toDelete
                     Box(contentAlignment = Alignment.Center) {

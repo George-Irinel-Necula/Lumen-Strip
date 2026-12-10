@@ -38,6 +38,9 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -87,13 +90,22 @@ fun StudioScreen(vm: LedController, onEdit: (CustomEffect) -> Unit) {
                 playing = running == e.id,
                 onPlay = { vm.toggleCustom(e) },
                 onEdit = { onEdit(e) },
+                onSpeed = { vm.setPlayingSpeed(it) },
+                onSpeedDone = { vm.commitPlayingSpeed() },
             )
         }
     }
 }
 
 @Composable
-private fun EffectCard(effect: CustomEffect, playing: Boolean, onPlay: () -> Unit, onEdit: () -> Unit) {
+private fun EffectCard(
+    effect: CustomEffect,
+    playing: Boolean,
+    onPlay: () -> Unit,
+    onEdit: () -> Unit,
+    onSpeed: (Float) -> Unit,
+    onSpeedDone: () -> Unit,
+) {
     val shape = RoundedCornerShape(22.dp)
     Column(
         Modifier
@@ -117,6 +129,7 @@ private fun EffectCard(effect: CustomEffect, playing: Boolean, onPlay: () -> Uni
                 Text(
                     "${effect.transition.label} · " +
                         (if (effect.durations != null) "custom timing" else "${"%.1f".format(effect.stepMs / 1000f)}s") +
+                        (if (effect.speed != 1f) " · ${com.necula.lumenstrip.ui.components.formatSpeed(effect.speed)}" else "") +
                         " · ${effect.colors.size} colors",
                     style = MaterialTheme.typography.bodySmall, color = TextLo,
                 )
@@ -140,5 +153,14 @@ private fun EffectCard(effect: CustomEffect, playing: Boolean, onPlay: () -> Uni
         }
         Spacer(Modifier.height(12.dp))
         GradientStrip(effect.colors, Modifier.padding(end = 8.dp), height = 6.dp)
+        if (playing) {
+            var sp by remember(effect.id) { mutableFloatStateOf(effect.speed) }
+            com.necula.lumenstrip.ui.components.EffectSpeedSlider(
+                speed = sp,
+                onChange = { sp = it; onSpeed(it) },
+                onRelease = onSpeedDone,
+                modifier = Modifier.padding(top = 12.dp, end = 8.dp),
+            )
+        }
     }
 }
