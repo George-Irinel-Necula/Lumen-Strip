@@ -68,6 +68,7 @@ import com.necula.lumenstrip.ui.screens.AutoScreen
 import com.necula.lumenstrip.ui.screens.CalibrationWizard
 import com.necula.lumenstrip.ui.screens.ControlScreen
 import com.necula.lumenstrip.ui.screens.DeviceSheet
+import com.necula.lumenstrip.ui.screens.PairSheet
 import com.necula.lumenstrip.ui.screens.EffectEditor
 import com.necula.lumenstrip.ui.screens.PresetsScreen
 import com.necula.lumenstrip.ui.screens.StripSwitcher
@@ -111,6 +112,8 @@ fun LumenApp(vm: LedController = (LocalContext.current.applicationContext as Lum
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var showDevices by remember { mutableStateOf(false) }
+    var showPair by remember { mutableStateOf(false) }
+    val savedStrips by vm.ble.saved.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf<CustomEffect?>(null) }
     var editingIsNew by remember { mutableStateOf(false) }
     var calibrating by remember { mutableStateOf<String?>(null) }
@@ -169,7 +172,7 @@ fun LumenApp(vm: LedController = (LocalContext.current.applicationContext as Lum
                 TopBar(
                     status = status,
                     deviceName = deviceName,
-                    onDeviceClick = { ensureReady { showDevices = true } },
+                    onDeviceClick = { ensureReady { if (savedStrips.isEmpty()) showPair = true else showDevices = true } },
                 )
                 StripSwitcher(vm)
             }
@@ -236,7 +239,11 @@ fun LumenApp(vm: LedController = (LocalContext.current.applicationContext as Lum
                 showDevices = false
                 calibrating = addr
             },
+            onAddStrip = { ensureReady { showDevices = false; showPair = true } },
         )
+    }
+    if (showPair) {
+        PairSheet(vm, onDismiss = { showPair = false })
     }
 }
 

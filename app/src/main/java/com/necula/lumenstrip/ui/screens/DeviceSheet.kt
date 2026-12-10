@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
@@ -69,21 +70,14 @@ import com.necula.lumenstrip.ui.theme.Violet
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DeviceSheet(vm: LedController, onDismiss: () -> Unit, onCalibrate: (String) -> Unit) {
-    val devices by vm.ble.devices.collectAsStateWithLifecycle()
-    val scanning by vm.ble.scanning.collectAsStateWithLifecycle()
+fun DeviceSheet(vm: LedController, onDismiss: () -> Unit, onCalibrate: (String) -> Unit, onAddStrip: () -> Unit) {
     val saved by vm.ble.saved.collectAsStateWithLifecycle()
     val links by vm.ble.links.collectAsStateWithLifecycle()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var renaming by remember { mutableStateOf<BleLedManager.SavedDevice?>(null) }
 
-    LaunchedEffect(Unit) { vm.ble.startScan() }
-
     ModalBottomSheet(
-        onDismissRequest = {
-            vm.ble.stopScan()
-            onDismiss()
-        },
+        onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = Surface1,
     ) {
@@ -221,9 +215,84 @@ fun DeviceSheet(vm: LedController, onDismiss: () -> Unit, onCalibrate: (String) 
                 Spacer(Modifier.height(20.dp))
             }
 
+            // ------------------------------------------------------ add strip
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Surface2)
+                    .clickable { onAddStrip() }
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(38.dp).clip(CircleShape).background(Violet), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Add, null, tint = Color.White, modifier = Modifier.size(22.dp))
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Pair a strip", style = MaterialTheme.typography.titleSmall)
+                    Text("Find and add a new controller", style = MaterialTheme.typography.bodySmall, color = TextLo)
+                }
+            }
+
+        }
+    }
+
+    renaming?.let { d ->
+        var text by remember(d.address) { mutableStateOf(d.name) }
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            containerColor = Surface1,
+            title = { Text("Rename strip") },
+            text = {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { if (it.length <= 24) text = it },
+                    singleLine = true,
+                    placeholder = { Text("e.g. Desk, Bed") },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Violet, unfocusedBorderColor = Surface3),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { vm.ble.rename(d.address, text.trim()); renaming = null }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel", color = Danger) } },
+        )
+    }
+}
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PairSheet(vm: LedController, onDismiss: () -> Unit) {
+    val devices by vm.ble.devices.collectAsStateWithLifecycle()
+    val scanning by vm.ble.scanning.collectAsStateWithLifecycle()
+    val saved by vm.ble.saved.collectAsStateWithLifecycle()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    LaunchedEffect(Unit) { vm.ble.startScan() }
+
+    ModalBottomSheet(
+        onDismissRequest = {
+            vm.ble.stopScan()
+            onDismiss()
+        },
+        sheetState = sheetState,
+        containerColor = Surface1,
+    ) {
+        Column(
+            Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp)
+        ) {
             // --------------------------------------------------- nearby devices
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (saved.isEmpty()) "NEARBY DEVICES" else "ADD ANOTHER STRIP", style = SectionLabel, modifier = Modifier.weight(1f))
+                Column(Modifier.weight(1f)) {
+                    Text("Pair a strip", style = MaterialTheme.typography.titleLarge)
+                    Text("Plug the strip in and keep your phone close", style = MaterialTheme.typography.bodySmall, color = TextLo)
+                }
                 if (scanning) {
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Violet)
                 } else {
@@ -252,7 +321,7 @@ fun DeviceSheet(vm: LedController, onDismiss: () -> Unit, onCalibrate: (String) 
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(18.dp))
                             .background(Surface2)
-                            .clickable { vm.connect(d) }
+                            .clickable { vm.connect(d); onDismiss() }
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -278,31 +347,7 @@ fun DeviceSheet(vm: LedController, onDismiss: () -> Unit, onCalibrate: (String) 
                     }
                 }
             }
-
         }
-    }
-
-    renaming?.let { d ->
-        var text by remember(d.address) { mutableStateOf(d.name) }
-        AlertDialog(
-            onDismissRequest = { renaming = null },
-            containerColor = Surface1,
-            title = { Text("Rename strip") },
-            text = {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { if (it.length <= 24) text = it },
-                    singleLine = true,
-                    placeholder = { Text("e.g. Desk, Bed") },
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Violet, unfocusedBorderColor = Surface3),
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { vm.ble.rename(d.address, text.trim()); renaming = null }) { Text("Save") }
-            },
-            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel", color = Danger) } },
-        )
     }
 }
 
