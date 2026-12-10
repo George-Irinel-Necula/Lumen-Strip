@@ -82,17 +82,21 @@ class EffectEngine(
 
     private suspend fun runEffect(e: CustomEffect) {
         val cols = e.colors.ifEmpty { listOf(0xFFFFFF) }
+        val lengths = segmentLengths(e, cols)
         var i = 0
         while (true) {
-            val step = (e.lengthOf(i % cols.size) / speed.coerceIn(0.25f, 4f)).toLong().coerceAtLeast(60L)
+            val step = (lengths[i % cols.size] / speed.coerceIn(0.25f, 4f)).toLong().coerceAtLeast(60L)
             val from = cols[i % cols.size]
             val to = cols[(i + 1) % cols.size]
             when (e.transition) {
                 Transition.FADE -> {
                     val frame = frameFor(step)
                     val frames = max(1, (step / frame).toInt())
+                    // two vivid colors: travel around the color wheel (stays bright and saturated)
+                    val wheel = isVivid(from) && isVivid(to)
                     for (f in 0..frames) {
-                        emitFade(from, to, f / frames.toFloat())
+                        val t = f / frames.toFloat()
+                        if (wheel) emit(hueMix(from, to, t)) else emitFade(from, to, t)
                         delay(frame)
                     }
                 }
@@ -131,6 +135,65 @@ class EffectEngine(
 
     companion object {
         private const val FRAME_MS = 40L
+
+        private fun hsv(c: Int): FloatArray {
+            val out = FloatArray(3)
+            android.graphics.Color.colorToHSV(c or 0xFF000000.toInt(), out)
+            return out
+        }
+
+        fun isVivid(c: Int): Boolean {
+            val h = hsv(c)
+            return h[1] >= 0.6f && h[2] >= 0.5f
+        }
+
+        /** Blend along the color wheel (shortest way round), keeping colors vivid. */
+        fun hueMix(a: Int, b: Int, t: Float): Int {
+            val x = hsv(a)
+            val y = hsv(b)
+            var d = y[0] - x[0]
+            if (d > 180f) d -= 360f
+            if (d < -180f) d += 360f
+            val h = ((x[0] + d * t) % 360f + 360f) % 360f
+            val s = x[1] + (y[1] - x[1]) * t
+            val v = x[2] + (y[2] - x[2]) * t
+            return android.graphics.Color.HSVToColor(floatArrayOf(h, s, v)) and 0xFFFFFF
+        }
+
+        /** How different two colors look (roughly degrees around the wheel). */
+        fun colorDistance(a: Int, b: Int): Float {
+            if (isVivid(a) && isVivid(b)) {
+                val x = hsv(a)
+                val y = hsv(b)
+                var d = kotlin.math.abs(y[0] - x[0])
+                if (d > 180f) d = 360f - d
+                return d + 60f * kotlin.math.abs(y[2] - x[2])
+            }
+            fun ch(c: Int, s: Int) = sqrt(((c shr s) and 0xff) / 255f)
+            val dr = ch(a, 16) - ch(b, 16)
+            val dg = ch(a, 8) - ch(b, 8)
+            val db = ch(a, 0) - ch(b, 0)
+            return 180f * sqrt((dr * dr + dg * dg + db * db) / 3f)
+        }
+
+        /**
+         * Time for each step. With even pace (fades without custom per-color lengths) the
+         * loop's total time is shared out by how far apart each pair of colors is, so the
+         * fade moves at a steady speed instead of crawling through close colors and rushing
+         * through distant ones.
+         */
+        fun segmentLengths(e: CustomEffect, cols: List<Int>): List<Float> {
+            val base = cols.indices.map { e.lengthOf(it).toFloat() }
+            if (e.durations != null || !e.evenPace || e.transition != Transition.FADE || cols.size < 2) return base
+            val n = cols.size
+            val dist = (0 until n).map { colorDistance(cols[it], cols[(it + 1) % n]) }
+            val avg = dist.average().toFloat()
+            if (avg <= 0f) return base
+            val w = dist.map { maxOf(it, avg * 0.3f) }
+            val total = base.sum()
+            val sum = w.sum()
+            return w.map { total * it / sum }
+        }
 
         /**
          * Perceptual crossfade. LEDs look much brighter than their power level at the low end

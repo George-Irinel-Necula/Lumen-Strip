@@ -96,6 +96,7 @@ fun EffectEditor(initial: CustomEffect, isNew: Boolean, vm: LedController, onClo
     var transition by remember { mutableStateOf(initial.transition) }
     var stepMs by remember { mutableFloatStateOf(initial.stepMs.toFloat()) }
     var perColor by remember { mutableStateOf(initial.durations != null) }
+    var evenPace by remember { mutableStateOf(initial.evenPace) }
     /** one length per color, kept the same size as the color list */
     val lengths = remember {
         mutableStateListOf<Float>().apply { initial.colors.indices.forEach { add(initial.lengthOf(it).toFloat()) } }
@@ -114,6 +115,7 @@ fun EffectEditor(initial: CustomEffect, isNew: Boolean, vm: LedController, onClo
         transition = transition,
         stepMs = if (perColor && lengths.isNotEmpty()) lengths.average().roundToInt() else stepMs.roundToInt(),
         durations = if (perColor) lengths.map { it.roundToInt() } else null,
+        evenPace = evenPace,
         colors = colors.toList().ifEmpty { listOf(0xFFFFFF) },
     )
 
@@ -359,6 +361,31 @@ fun EffectEditor(initial: CustomEffect, isNew: Boolean, vm: LedController, onClo
                 Row {
                     Text("Fast", style = MaterialTheme.typography.labelSmall, color = TextLo, modifier = Modifier.weight(1f))
                     Text("Slow", style = MaterialTheme.typography.labelSmall, color = TextLo)
+                }
+                if (transition == Transition.FADE) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(top = 10.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Surface1)
+                            .clickable { evenPace = !evenPace }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Even pace", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Moves at a steady speed: close colors pass quicker, far-apart ones get more time",
+                                style = MaterialTheme.typography.bodySmall, color = TextLo,
+                            )
+                        }
+                        androidx.compose.material3.Switch(
+                            checked = evenPace,
+                            onCheckedChange = { evenPace = it },
+                            colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = Violet, checkedThumbColor = Color.White),
+                        )
+                    }
                 }
             } else {
                 colors.forEachIndexed { idx, c ->

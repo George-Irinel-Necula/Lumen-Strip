@@ -24,6 +24,8 @@ data class CustomEffect(
     val durations: List<Int>? = null,
     /** playback speed multiplier (0.25x … 4x), adjustable while playing */
     val speed: Float = 1f,
+    /** fades: give each step time in proportion to how far apart its colors are */
+    val evenPace: Boolean = true,
 ) {
     /** How long color [i] lasts (fade/jump/breathe/strobe step starting at that color). */
     fun lengthOf(i: Int): Int = durations?.getOrNull(i) ?: stepMs
@@ -36,6 +38,7 @@ data class CustomEffect(
         put("stepMs", stepMs)
         durations?.let { d -> put("durations", JSONArray(d)) }
         put("speed", speed.toDouble())
+        put("evenPace", evenPace)
         put("icon", icon)
     }
 
@@ -50,6 +53,7 @@ data class CustomEffect(
                 stepMs = o.optInt("stepMs", 1000),
                 durations = o.optJSONArray("durations")?.let { d -> List(d.length()) { d.getInt(it) } },
                 speed = o.optDouble("speed", 1.0).toFloat().coerceIn(0.25f, 4f),
+                evenPace = o.optBoolean("evenPace", true),
                 icon = o.optString("icon", "auto_awesome"),
             )
         }
