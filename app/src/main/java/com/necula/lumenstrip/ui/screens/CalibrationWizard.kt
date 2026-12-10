@@ -54,6 +54,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.necula.lumenstrip.LedController
+import kotlin.math.roundToInt
 import com.necula.lumenstrip.automation.Calibration
 import com.necula.lumenstrip.ble.ColorOrder
 import com.necula.lumenstrip.ui.components.toComposeColor
@@ -104,6 +105,9 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
     var lowFocus by remember { mutableIntStateOf(0) } // 0 = red, 1 = green, 2 = blue
     val pace = remember { mutableStateListOf<Float>().apply { addAll(start.pace) } }
     var paceSel by remember { mutableIntStateOf(4) } // start on Green
+    var loopSec by remember { mutableFloatStateOf(14f) } // test rainbow: seconds per full loop
+    var focusMode by remember { mutableStateOf(false) } // true = fade around the selected color only
+    var focusSec by remember { mutableFloatStateOf(1f) } // around-color test: seconds per transition
 
     fun cal() = Calibration(gr, gg, gb, gamma, temp, tint, shift.toList(), lowR, lowG, lowB, pace.toList())
     fun nudge(dTemp: Float, dTint: Float) {
@@ -135,23 +139,54 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
     // step 7: a slow test rainbow through the 12 wheel colors, paced with the current settings
     val calNow by rememberUpdatedState(cal())
     val orderNow by rememberUpdatedState(order)
+    val loopNow by rememberUpdatedState(loopSec)
+    val focusNow by rememberUpdatedState(focusMode)
+    val focusSecNow by rememberUpdatedState(focusSec)
+    val selNow by rememberUpdatedState(paceSel)
     LaunchedEffect(step == 7) {
         if (step != 7) return@LaunchedEffect
         val anchors = (0 until 12).map { anchorColor(it) }
         var seg = 0
+        var focusStep = 0
+        var lastSel = -1
         while (true) {
             val c = calNow
             val lens = (0 until 12).map { vm.paceDistance(null, anchors[it], anchors[(it + 1) % 12], c) }
-            val total = lens.sum().coerceAtLeast(1e-4f)
-            val ms = (14_000f * lens[seg] / total).toLong().coerceAtLeast(150L)
-            val frames = (ms / 50L).toInt().coerceAtLeast(1)
-            val from = anchors[seg]
-            val to = anchors[(seg + 1) % 12]
+            val avg = (lens.sum() / 12f).coerceAtLeast(1e-4f)
+            val from: Int
+            val to: Int
+            val ms: Long
+            if (focusNow) {
+                // back and forth: previous → selected → next → selected → previous …
+                val s = selNow
+                if (s != lastSel) { focusStep = 0; lastSel = s }
+                val prev = (s + 11) % 12
+                val next = (s + 1) % 12
+                val pair = when (focusStep % 4) {
+                    0 -> prev to s
+                    1 -> s to next
+                    2 -> next to s
+                    else -> s to prev
+                }
+                from = anchors[pair.first]
+                to = anchors[pair.second]
+                // the segment's own length (incl. your pacing) compared to an average segment
+                val segIdx = if ((pair.second - pair.first + 12) % 12 == 1) pair.first else pair.second
+                ms = (focusSecNow * 1000f * lens[segIdx] / avg).toLong().coerceAtLeast(80L)
+                focusStep++
+            } else {
+                lastSel = -1
+                from = anchors[seg]
+                to = anchors[(seg + 1) % 12]
+                ms = (loopNow * 1000f * lens[seg] / (avg * 12f)).toLong().coerceAtLeast(80L)
+                seg = (seg + 1) % 12
+            }
+            val frames = (ms / 40L).toInt().coerceAtLeast(1)
             for (f in 0..frames) {
                 vm.sendLedColor(address, vm.fadeColorWith(calNow, from, to, f / frames.toFloat(), true), orderNow)
-                delay(50L)
+                delay(40L)
+                if (focusNow && selNow != lastSel) break // switched color: jump to it right away
             }
-            seg = (seg + 1) % 12
         }
     }
 
@@ -445,7 +480,63 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                         "Your strip is playing a slow rainbow. Every color should get about the same time. " +
                             "If one lingers or flashes by, tap that color below and fix it."
                     )
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(12.dp))
+                    // what the strip is testing
+                    Row(
+                        Modifier.clip(RoundedCornerShape(50)).background(Surface1).padding(4.dp)
+                    ) {
+                        listOf(false to "Whole rainbow", true to "Around ${Calibration.ANCHORS[paceSel]}").forEach { (mode, label) ->
+                            val sel = mode == focusMode
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (sel) Surface2 else Color.Transparent)
+                                    .clickable { focusMode = mode }
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                            ) { Text(label, style = MaterialTheme.typography.labelLarge, color = if (sel) Color.White else TextLo) }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    if (focusMode) {
+                        val prevName = Calibration.ANCHORS[(paceSel + 11) % 12].lowercase()
+                        val nextName = Calibration.ANCHORS[(paceSel + 1) % 12].lowercase()
+                        Text(
+                            "Fading $prevName → ${Calibration.ANCHORS[paceSel].lowercase()} → $nextName and back.",
+                            style = MaterialTheme.typography.bodySmall, color = TextLo,
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Transition time", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                            Text(
+                                "%.1f s".format(focusSec),
+                                style = MaterialTheme.typography.labelLarge, color = Violet, fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                        Slider(
+                            value = focusSec,
+                            onValueChange = { focusSec = it },
+                            valueRange = 0.3f..4f,
+                            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Violet, inactiveTrackColor = Surface3),
+                        )
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Test speed", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                            Text(
+                                "${loopSec.roundToInt()} s per loop",
+                                style = MaterialTheme.typography.labelLarge, color = Violet, fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                        Slider(
+                            value = loopSec,
+                            onValueChange = { loopSec = it },
+                            valueRange = 4f..40f,
+                            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Violet, inactiveTrackColor = Surface3),
+                        )
+                    }
+                    Row {
+                        Text("Fast", style = MaterialTheme.typography.labelSmall, color = TextLo, modifier = Modifier.weight(1f))
+                        Text("Slow", style = MaterialTheme.typography.labelSmall, color = TextLo)
+                    }
+                    Spacer(Modifier.height(12.dp))
                     (0 until 12).chunked(6).forEach { row ->
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 10.dp)) {
                             row.forEach { i ->
@@ -458,7 +549,7 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                                             .clip(CircleShape)
                                             .background(anchorColor(i).toComposeColor())
                                             .border(if (i == paceSel) 3.dp else 0.dp, Color.White, CircleShape)
-                                            .clickable { paceSel = i }
+                                            .clickable { paceSel = i; focusMode = true }
                                     )
                                     Spacer(Modifier.height(4.dp))
                                     Text(
