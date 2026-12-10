@@ -3,5 +3,6 @@
     android:accessibilityEventTypes="typeViewClicked"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:notificationTimeout="0"
-    android:canRetrieveWindowContent="false"
+    android:canRetrieveWindowContent="true"
+    android:packageNames="com.android.systemui"
     android:description="@string/bt_watch_desc" />

@@ -30,18 +30,44 @@ class BtToggleWatcher : AccessibilityService() {
         // log taps in the notification bar / control center only (to learn how the tile is labeled)
         if (systemUi) com.necula.lumenstrip.DebugLog.log("Toggle helper: tap in $pkg [${e.className}] \"${label.take(60)}\"")
         // ColorOS labels the Bluetooth tile with its state + connected devices ("Off 2 devices"),
-        // not the word Bluetooth. A wrong guess is undone after 2.5 s if Bluetooth stays on.
-        val isBt = label.contains("bluetooth", ignoreCase = true) ||
-            (systemUi && BT_TILE.containsMatchIn(label))
-        if (!isBt) return
+        // not the word Bluetooth. The device count must cover your connected strips.
+        val vm = (application as LumenApplication).controller
+        val strips = vm.ble.connectedAddresses().size
+        val count = BT_TILE.find(label)?.groupValues?.get(1)?.toIntOrNull()
+        val candidate = label.contains("bluetooth", ignoreCase = true) ||
+            (systemUi && strips > 0 && count != null && count >= strips)
+        if (!candidate) return
+        // double-check with the tile itself (its internal id / labels around it), so the
+        // Hotspot or Wi-Fi tile never counts even when it also says "2 devices"
+        val ids = describeTile(e)
+        val saysBt = ids.contains("bluetooth", true) || Regex("""(^|[^a-z])bt([^a-z]|$)""", RegexOption.IGNORE_CASE).containsMatchIn(ids)
+        val saysOther = OTHER_TILE.containsMatchIn(ids)
+        com.necula.lumenstrip.DebugLog.log("Toggle helper: tile [${ids.take(120)}] bt=$saysBt other=$saysOther")
+        if (saysOther && !saysBt) return
         (application as LumenApplication).controller.onBluetoothToggleTapped(pkg)
+    }
+
+    /** Resource ids and labels of the tapped view and a few parents (System UI only). */
+    private fun describeTile(e: AccessibilityEvent): String {
+        val parts = mutableListOf<String>()
+        var n = try { e.source } catch (_: Exception) { null }
+        var depth = 0
+        while (n != null && depth < 4) {
+            n.viewIdResourceName?.let { parts += it.substringAfter(":id/") }
+            n.contentDescription?.let { parts += it.toString() }
+            n.text?.let { parts += it.toString() }
+            n = try { n.parent } catch (_: Exception) { null }
+            depth++
+        }
+        return parts.joinToString(" | ")
     }
 
     override fun onInterrupt() = Unit
 
     companion object {
         /** "2 devices", "1 device", Romanian "2 dispozitive" */
-        private val BT_TILE = Regex("""\b\d+\s+(device|devices|dispozitiv|dispozitive)\b""", RegexOption.IGNORE_CASE)
+        private val BT_TILE = Regex("""\b(\d+)\s+(device|devices|dispozitiv|dispozitive)\b""", RegexOption.IGNORE_CASE)
+        private val OTHER_TILE = Regex("hotspot|wifi|wi-fi|wlan|internet|tethering|nfc|data", RegexOption.IGNORE_CASE)
 
         fun isEnabled(context: Context): Boolean {
             val me = ComponentName(context, BtToggleWatcher::class.java).flattenToString()
