@@ -90,7 +90,7 @@ data class CustomEffect(
     }
 }
 
-private const val BUILTIN_VERSION = 7
+private const val BUILTIN_VERSION = 8
 
 /** category + series of built-in effects (also tags ones saved before categories existed) */
 private val BUILTIN_TAGS: Map<String, Pair<String, String?>> = buildMap {
@@ -215,6 +215,14 @@ class EffectStore(context: Context) {
             val names = list.map { it.name }.toSet()
             list = packFandom().filter { it.name == "Nightreign" && it.name !in names }.tagged(now) + list
         }
+        if (ver < 8) {
+            // Vermillion Garden from the in-game screenshot (only if never edited)
+            val f = packFandom2().first { it.name == "Vermillion Garden" }
+            list = list.map { e ->
+                if (e.name == "Vermillion Garden" && e.colors == listOf(0xFF3A10, 0xFF7A30, 0x40D060, 0xFFB060))
+                    e.copy(colors = f.colors, stepMs = f.stepMs, durations = f.durations) else e
+            }
+        }
         if (ver < BUILTIN_VERSION) {
             save(list)
             prefs.edit().putInt("builtin_version", BUILTIN_VERSION).apply()
@@ -271,8 +279,9 @@ class EffectStore(context: Context) {
             transition = Transition.FADE, stepMs = 5000, icon = "star"),
         CustomEffect(name = "Naytiba", colors = listOf(0xFF0020, 0x8A00FF),
             transition = Transition.FLICKER, stepMs = 200, icon = "bolt"),
-        CustomEffect(name = "Vermillion Garden", colors = listOf(0xFF3A10, 0xFF7A30, 0x40D060, 0xFFB060),
-            transition = Transition.FADE, stepMs = 6000, icon = "spa"),
+        CustomEffect(name = "Vermillion Garden", colors = listOf(0xFF5A4A, 0xFF8A50, 0xFF2A0A, 0xD0001A, 0xFF2DA0),
+            transition = Transition.FADE, stepMs = 5000, icon = "spa",
+            durations = listOf(6000, 5000, 6000, 4000, 2000)),
         CustomEffect(name = "K/DA Firestarter", colors = listOf(0x3A00B0, 0xFF0090, 0xFF1A00, 0xFF7A00, 0xFFC800),
             transition = Transition.FADE, stepMs = 2500, icon = "fire",
             durations = listOf(2200, 1800, 2200, 1800, 1400)),

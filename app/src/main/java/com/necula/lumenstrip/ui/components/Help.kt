@@ -46,8 +46,8 @@ enum class Help(val title: String, val text: String) {
     SLOT_FADE("Fade between slots",
         "How long the strip takes to blend into the next slot. 0 switches instantly. Turning off fades to dark first."),
     SURPRISE("Surprise me",
-        "Slots set to an effect or preset play a random one of your favorite effects instead (tap the heart in Studio to add favorites).\n\n" +
-            "Off slots still turn the lights off and color slots stay as they are. \"New pick\" swaps to another favorite every 15 min, 30 min or hour."),
+        "Your own schedule is saved, then every day the app makes a surprise copy of it: each effect or preset slot gets a random one of your favorite effects (tap the heart in Studio to add favorites). Off slots still turn the lights off and color slots stay as they are.\n\n" +
+            "\"New picks\" can also swap to another favorite every 4, 5 or 6 hours inside a long slot. Turn Surprise me off to get your own schedule back exactly as it was."),
     PRESENCE("Off when I leave",
         "Your phone measures how strong the strips' signal is. When it gets weak (you walked away with your phone), the lights turn off, and they come back on when you return.\n\n" +
             "If they turn off while you're still in the room, move the slider to a weaker signal (more negative number)."),

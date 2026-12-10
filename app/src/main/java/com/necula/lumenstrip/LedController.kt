@@ -188,11 +188,15 @@ class LedController(private val app: Application, private val scope: CoroutineSc
 
     fun toggleFavoriteEffect(e: CustomEffect) = saveEffect(e.copy(favorite = !e.favorite))
 
-    /** "Surprise me" in the schedule: effect/preset slots play a random favorite effect instead. */
+    /**
+     * "Surprise me" for the schedule. Your own schedule is saved; while this is on, today's
+     * copy has every effect/preset slot set to a random favorite (off and color slots stay).
+     * New picks every day, and optionally every few hours inside a slot.
+     */
     var surpriseEnabled by mutableStateOf(prefs.getBoolean("surprise_on", false))
         private set
-    /** pick a new favorite every N minutes during a surprise slot (0 = once per slot) */
-    var surpriseEveryMin by mutableIntStateOf(prefs.getInt("surprise_every", 0))
+    /** new pick every N hours inside a slot (0 = once a day) */
+    var surpriseEveryH by mutableIntStateOf(prefs.getInt("surprise_every_h", 0))
         private set
     private var surpriseLastId: String? = null
     private var surprisePickedAt = 0L
@@ -205,16 +209,62 @@ class LedController(private val app: Application, private val scope: CoroutineSc
         return pool.random().also { surpriseLastId = it.id }
     }
 
-    fun setSurprise(on: Boolean) {
-        surpriseEnabled = on
-        prefs.edit().putBoolean("surprise_on", on).apply()
-        lastSlotId = null
-        tickSchedule(force = true)
+    private fun isSurpriseSlot(s: ScheduleSlot) =
+        s.action == com.necula.lumenstrip.automation.SlotAction.CUSTOM ||
+            s.action == com.necula.lumenstrip.automation.SlotAction.PRESET
+
+    /** your own schedule, saved while Surprise me is on */
+    private fun savedSchedule(): List<ScheduleSlot>? = prefs.getString("surprise_backup", null)?.let { raw ->
+        runCatching {
+            val arr = org.json.JSONArray(raw)
+            List(arr.length()) { ScheduleSlot.fromJson(arr.getJSONObject(it)) }
+        }.getOrNull()
     }
 
-    fun setSurpriseEvery(min: Int) {
-        surpriseEveryMin = min
-        prefs.edit().putInt("surprise_every", min).apply()
+    private fun saveSchedule(list: List<ScheduleSlot>?) {
+        prefs.edit().apply {
+            if (list == null) remove("surprise_backup")
+            else putString("surprise_backup", org.json.JSONArray().also { a -> list.forEach { a.put(it.toJson()) } }.toString())
+        }.apply()
+    }
+
+    private fun surprised(s: ScheduleSlot): ScheduleSlot =
+        if (!isSurpriseSlot(s)) s else randomFavorite()?.let { f ->
+            s.copy(action = com.necula.lumenstrip.automation.SlotAction.CUSTOM, effectId = f.id, effectSpeed = null, presetSpeed = null)
+        } ?: s
+
+    private fun today(): String = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+
+    /** build today's surprise copy from your saved schedule */
+    private fun applySurpriseDay() {
+        // (turned on in an older version that didn't save a copy: the current schedule is still yours)
+        val own = savedSchedule() ?: _slots.value.also { saveSchedule(it) }
+        prefs.edit().putString("surprise_day", today()).apply()
+        DebugLog.log("Surprise me: new picks for ${today()}")
+        updateSlots(own.map { surprised(it) })
+    }
+
+    fun setSurprise(on: Boolean) {
+        if (on == surpriseEnabled) return
+        if (on) {
+            if (_effects.value.none { it.favorite }) return
+            saveSchedule(_slots.value)
+            surpriseEnabled = true
+            prefs.edit().putBoolean("surprise_on", true).apply()
+            applySurpriseDay()
+        } else {
+            val own = savedSchedule()
+            surpriseEnabled = false
+            surpriseSlotActive = false
+            prefs.edit().putBoolean("surprise_on", false).apply()
+            saveSchedule(null)
+            if (own != null) updateSlots(own)
+        }
+    }
+
+    fun setSurpriseEvery(hours: Int) {
+        surpriseEveryH = hours
+        prefs.edit().putInt("surprise_every_h", hours).apply()
     }
 
     /** Studio's "Surprise me" button: play a random favorite right now. */
@@ -225,14 +275,23 @@ class LedController(private val app: Application, private val scope: CoroutineSc
         return true
     }
 
-    private fun tickSurpriseShuffle() {
-        if (!scheduleEnabled || !surpriseEnabled || !surpriseSlotActive || surpriseEveryMin <= 0 || away) return
+    private fun tickSurprise() {
+        if (!surpriseEnabled) return
+        // a new day: new picks
+        if (prefs.getString("surprise_day", null) != today()) { applySurpriseDay(); return }
+        if (!scheduleEnabled || !surpriseSlotActive || surpriseEveryH <= 0 || away) return
         val now = android.os.SystemClock.elapsedRealtime()
-        if (now - surprisePickedAt < surpriseEveryMin * 60_000L) return
+        if (now - surprisePickedAt < surpriseEveryH * 3_600_000L) return
+        val slot = activeSlot(_slots.value, nowMinutes()) ?: return
         val e = randomFavorite() ?: return
         surprisePickedAt = now
         DebugLog.log("Surprise me: shuffled to ${e.name}")
-        activeTargets().forEach { it.transitionTo(com.necula.lumenstrip.automation.Mode.Custom(e.id), scheduleFadeSec * 1000L) }
+        // keep today's copy in sync so the schedule shows what's playing
+        val updated = slot.copy(effectId = e.id)
+        val list = _slots.value.map { if (it.id == slot.id) updated else it }
+        _slots.value = list
+        scheduleStore.save(list)
+        activeTargets().forEach { it.transitionTo(com.necula.lumenstrip.automation.Mode.Custom(e.id), scheduleFadeSec * 1000L, slot.brightness) }
     }
     fun playCustom(e: CustomEffect) = focused.playCustom(e)
     fun stopEffect() = focused.stopEffect()
@@ -567,7 +626,7 @@ class LedController(private val app: Application, private val scope: CoroutineSc
         scope.launch {
             while (true) {
                 tickSchedule()
-                tickSurpriseShuffle()
+                tickSurprise()
                 delay(15_000)
             }
         }
@@ -662,18 +721,10 @@ class LedController(private val app: Application, private val scope: CoroutineSc
         if (!force && slot.id == lastSlotId) return
         lastSlotId = slot.id
         DebugLog.log("Schedule: slot ${com.necula.lumenstrip.automation.formatTime(slot.startMin)} ${slot.action} starts (away=$away)")
-        var mode = slot.toMode()
-        surpriseSlotActive = false
-        val replaceable = slot.action == com.necula.lumenstrip.automation.SlotAction.CUSTOM ||
-            slot.action == com.necula.lumenstrip.automation.SlotAction.PRESET
-        if (surpriseEnabled && replaceable) {
-            randomFavorite()?.let { e ->
-                mode = com.necula.lumenstrip.automation.Mode.Custom(e.id)
-                surpriseSlotActive = true
-                surprisePickedAt = android.os.SystemClock.elapsedRealtime()
-                DebugLog.log("Surprise me: ${e.name}")
-            }
-        }
+        val mode = slot.toMode()
+        // in Surprise me, slots that were effects/presets in your own schedule can shuffle
+        surpriseSlotActive = surpriseEnabled && (savedSchedule()?.firstOrNull { it.id == slot.id }?.let { isSurpriseSlot(it) } ?: false)
+        surprisePickedAt = android.os.SystemClock.elapsedRealtime()
         activeTargets().forEach { t ->
             if (away) t.planMode(mode, slot.brightness) else t.transitionTo(mode, scheduleFadeSec * 1000L, slot.brightness)
         }
@@ -690,10 +741,17 @@ class LedController(private val app: Application, private val scope: CoroutineSc
     }
 
     fun saveSlot(slot: ScheduleSlot) {
+        if (surpriseEnabled) {
+            // edits go into your own (saved) schedule too; today's copy gets a surprise pick
+            savedSchedule()?.let { own -> saveSchedule(own.filterNot { it.id == slot.id } + slot) }
+            updateSlots(_slots.value.filterNot { it.id == slot.id } + surprised(slot))
+            return
+        }
         updateSlots(_slots.value.filterNot { it.id == slot.id } + slot)
     }
 
     fun deleteSlot(slot: ScheduleSlot) {
+        if (surpriseEnabled) savedSchedule()?.let { own -> saveSchedule(own.filterNot { it.id == slot.id }) }
         updateSlots(_slots.value.filterNot { it.id == slot.id })
     }
 

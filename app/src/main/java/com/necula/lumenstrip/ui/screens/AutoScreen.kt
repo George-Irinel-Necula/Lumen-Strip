@@ -183,7 +183,7 @@ fun AutoScreen(vm: LedController) {
                     }
                     Text(
                         if (favCount == 0) "Tap the heart on effects in Studio first."
-                        else "Effect and preset slots play a random favorite ($favCount) instead. Off and color slots stay as they are.",
+                        else "Your schedule is saved. Each day, effect and preset slots get a random favorite ($favCount to pick from); off and color slots stay. Turn it off to get your schedule back.",
                         style = MaterialTheme.typography.bodySmall, color = TextLo,
                     )
                 }
@@ -196,11 +196,11 @@ fun AutoScreen(vm: LedController) {
             }
             if (vm.surpriseEnabled) {
                 Spacer(Modifier.height(8.dp))
-                Text("New pick", style = MaterialTheme.typography.labelLarge)
+                Text("New picks", style = MaterialTheme.typography.labelLarge)
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(0 to "Each slot", 15 to "15 min", 30 to "30 min", 60 to "1 h").forEach { (m, label) ->
-                        val sel = vm.surpriseEveryMin == m
+                    listOf(0 to "Once a day", 4 to "Every 4 h", 5 to "5 h", 6 to "6 h").forEach { (m, label) ->
+                        val sel = vm.surpriseEveryH == m
                         Text(
                             label,
                             style = MaterialTheme.typography.labelMedium,
