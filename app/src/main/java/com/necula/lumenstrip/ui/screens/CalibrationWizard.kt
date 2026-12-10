@@ -115,6 +115,7 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
     var lowFocus by remember { mutableIntStateOf(0) } // 0 = red, 1 = green, 2 = blue
     val pace = remember { mutableStateListOf<Float>().apply { addAll(start.pace) } }
     var paceSel by remember { mutableIntStateOf(4) } // start on Green
+    var even by remember { mutableFloatStateOf(start.even) }
     var loopSec by remember { mutableFloatStateOf(14f) } // test rainbow: seconds per full loop
     var focusMode by remember { mutableStateOf(false) } // (unused now)
     val warp = remember { mutableStateListOf<Float>().apply { addAll(start.timeWarp) } }
@@ -131,7 +132,7 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
     var tapResult by remember { mutableStateOf<String?>(null) }
     var focusSec by remember { mutableFloatStateOf(1f) } // around-color test: seconds per transition
 
-    fun cal() = Calibration(gr, gg, gb, gamma, temp, tint, shift.toList(), lowR, lowG, lowB, Calibration.NO_PACE, warp.toList())
+    fun cal() = Calibration(gr, gg, gb, gamma, temp, tint, shift.toList(), lowR, lowG, lowB, Calibration.NO_PACE, warp.toList(), even)
     fun nudge(dTemp: Float, dTint: Float) {
         temp = (temp + dTemp).coerceIn(-1f, 1f)
         tint = (tint + dTint).coerceIn(-1f, 1f)
@@ -298,7 +299,7 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                         }
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(onClick = { step = 7 }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Just set fade timing (tap test)")
+                            Text("Just set fade timing & brightness")
                         }
                     }
                     Spacer(Modifier.height(16.dp))
@@ -688,6 +689,21 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                                 onValueChange = { loopSec = it },
                                 valueRange = 4f..40f,
                                 colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Violet, inactiveTrackColor = Surface3),
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Even brightness", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                                Text("${(even * 100).roundToInt()}%", style = MaterialTheme.typography.labelLarge, color = Violet, fontFamily = FontFamily.Monospace)
+                            }
+                            Slider(
+                                value = even,
+                                onValueChange = { even = (it * 20f).roundToInt() / 20f },
+                                valueRange = 0f..1f,
+                                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Violet, inactiveTrackColor = Surface3),
+                            )
+                            Text(
+                                "Green and blue LEDs are way stronger than red, so yellow/green/cyan surge in brightness. Raise this until the rainbow stays about equally bright. 0% = full power on every color.",
+                                style = MaterialTheme.typography.bodySmall, color = TextLo,
                             )
                             TextButton(onClick = { for (k in 0..11) warp[k] = k * 30f; tapResult = null }) {
                                 Text("Reset timing", color = TextLo)

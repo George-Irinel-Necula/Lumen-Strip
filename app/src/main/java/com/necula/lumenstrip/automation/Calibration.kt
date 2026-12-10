@@ -43,6 +43,12 @@ data class Calibration(
      * through raw hue, so every color gets an equal share of the time.
      */
     val timeWarp: List<Float> = NO_WARP,
+    /**
+     * Even brightness, 0..1. Green and blue LEDs are much stronger than red, so a rainbow
+     * surges in yellow/green and dims in red/blue. 1 = every vivid color as bright as red.
+     * (Uses the white balance to know how strong each LED is. Whites are left alone.)
+     */
+    val even: Float = 0f,
 ) {
     /** timeWarp[0] = where the strip really looks RED (a few degrees either side of 0), so the
      *  pink → red and red → orange ends of the wheel get calibrated too. */
@@ -101,7 +107,9 @@ data class Calibration(
         fun ch(v: Int, low: Float): Int {
             if (v <= 0 || low <= 0f) return v
             val x = v / 255f
-            return ((low + x * (1f - low)) * 255f).roundToInt().coerceIn(1, 255)
+            // soft start: the tiniest values ramp up to the glow level instead of jumping straight to it
+            val y = if (x < low) x * (2f - low) else low + x * (1f - low)
+            return (y * 255f).roundToInt().coerceIn(1, 255)
         }
         return (ch((c shr 16) and 0xff, lowR) shl 16) or (ch((c shr 8) and 0xff, lowG) shl 8) or ch(c and 0xff, lowB)
     }
@@ -162,9 +170,20 @@ data class Calibration(
         val outMax = maxOf(cr, cg, cb)
         val k = if (outMax > 0f) inMax / outMax else 0f
 
-        val rr = (cr * k * 255f).roundToInt().coerceIn(0, 255)
-        val gg = (cg * k * 255f).roundToInt().coerceIn(0, 255)
-        val bb = (cb * k * 255f).roundToInt().coerceIn(0, 255)
+        var m = k
+        if (even > 0f && outMax > 0f) {
+            // how much light each LED gives at full power (white balance tells us the ratio)
+            val lr = 0.2126f / r
+            val lg = 0.7152f / g
+            val lb = 0.0722f / b
+            val y = (lr * cr + lg * cg + lb * cb) * k
+            val target = minOf(lr, lg, lb) * inMax
+            val sat = if (inMax > 0f) (inMax - minOf(ir, ig, ib)) / inMax else 0f
+            if (y > target && target > 0f) m *= (target / y).toDouble().pow((even * sat).toDouble()).toFloat()
+        }
+        val rr = (cr * m * 255f).roundToInt().coerceIn(0, 255)
+        val gg = (cg * m * 255f).roundToInt().coerceIn(0, 255)
+        val bb = (cb * m * 255f).roundToInt().coerceIn(0, 255)
         return (rr shl 16) or (gg shl 8) or bb
     }
 
@@ -194,7 +213,7 @@ data class Calibration(
         return if (h < 0) h + 360f else h
     }
 
-    val isDefault: Boolean get() = r == 1f && g == 1f && b == 1f && gamma == 1f && !hasShift && !hasLow && !hasPace && timeWarp == NO_WARP
+    val isDefault: Boolean get() = r == 1f && g == 1f && b == 1f && gamma == 1f && !hasShift && !hasLow && !hasPace && timeWarp == NO_WARP && even == 0f
 
     fun toJson(): String = JSONObject()
         .put("r", r.toDouble()).put("g", g.toDouble()).put("b", b.toDouble())
@@ -203,6 +222,7 @@ data class Calibration(
         .put("lowR", lowR.toDouble()).put("lowG", lowG.toDouble()).put("lowB", lowB.toDouble())
         .put("pace", JSONArray().also { a -> pace.forEach { a.put(it.toDouble()) } })
         .put("twarp", JSONArray().also { a -> timeWarp.forEach { a.put(it.toDouble()) } })
+        .put("even", even.toDouble())
         .toString()
 
     companion object {
@@ -255,6 +275,7 @@ data class Calibration(
                 o.optDouble("lowR", 0.0).toFloat(), o.optDouble("lowG", 0.0).toFloat(), o.optDouble("lowB", 0.0).toFloat(),
                 o.optJSONArray("pace")?.takeIf { it.length() == 12 }?.let { p -> List(12) { p.getDouble(it).toFloat() } } ?: NO_PACE,
                 o.optJSONArray("twarp")?.takeIf { it.length() == 12 }?.let { p -> List(12) { p.getDouble(it).toFloat() } } ?: NO_WARP,
+                o.optDouble("even", 0.0).toFloat().coerceIn(0f, 1f),
             )
         }.getOrDefault(Calibration())
 
