@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -448,6 +449,7 @@ fun EffectEditor(initial: CustomEffect, isNew: Boolean, vm: LedController, onClo
 
     pickerIndex?.let { idx ->
         ColorPickerDialog(
+            favorites = vm.favorites,
             initial = if (idx >= 0 && idx < colors.size) colors[idx] else 0xFF0080,
             onDismiss = { pickerIndex = null },
             onPick = { picked ->
@@ -485,6 +487,7 @@ fun ColorPickerDialog(
     onDismiss: () -> Unit,
     onPick: (Int) -> Unit,
     onLive: (Int) -> Unit,
+    favorites: List<Int> = emptyList(),
 ) {
     val hsv0 = remember { rgbToHsv(initial) }
     var h by remember { mutableFloatStateOf(hsv0[0]) }
@@ -547,6 +550,21 @@ fun ColorPickerDialog(
                     onLive = { c -> setFromRgb(c); onLive(c) },
                     onRelease = { },
                 )
+            }
+            if (favorites.isNotEmpty()) {
+                Spacer(Modifier.height(14.dp))
+                Text("FAVORITES", style = MaterialTheme.typography.labelSmall, color = TextLo, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    items(favorites.size) { i ->
+                        val c = favorites[i]
+                        Box(
+                            Modifier.size(36.dp).clip(CircleShape).background(c.toComposeColor())
+                                .border(if (c == rgb) 2.dp else 0.dp, Color.White, CircleShape)
+                                .clickable { setFromRgb(c); onLive(c) }
+                        )
+                    }
+                }
             }
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {

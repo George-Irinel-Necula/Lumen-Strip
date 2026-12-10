@@ -30,6 +30,7 @@ import com.necula.lumenstrip.service.LumenService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -647,25 +648,55 @@ class LedController(private val app: Application, private val scope: CoroutineSc
         btShuttingDown = true
         btLogBegin("Bluetooth turning off")
         if (!btOffEnabled) { btLog("Bluetooth-off color is disabled"); return }
+        if (ble.frozen) { btLog("color was already sent by the Lights & BT off shortcut"); return }
         val addrs = ble.connectedAddresses()
         btLog("${addrs.size} strip(s) still connected")
         if (addrs.isEmpty()) return
-        pushBtOffColor(addrs)
+        pushBtOffColor(addrs, timeoutMs = 60)
+    }
+
+    /**
+     * "Lights & Bluetooth off" shortcut: sends the Bluetooth-off color while Bluetooth still
+     * works (Android may refuse writes once it starts shutting down). Connects first if needed.
+     * Returns how many strips got it.
+     */
+    suspend fun sendBtOffColorBeforeShutdown(): Int {
+        btLogBegin("Lights & BT off shortcut")
+        if (!ble.isBluetoothOn) { btLog("Bluetooth is already off"); return 0 }
+        if (ble.connectedAddresses().isEmpty() && ble.hasPermissions()) {
+            btLog("no strip connected, connecting…")
+            ble.connectSaved()
+        }
+        val want = ble.saved.value.size
+        val deadline = android.os.SystemClock.uptimeMillis() + 5_000
+        while (ble.connectedAddresses().size < want && android.os.SystemClock.uptimeMillis() < deadline) delay(100)
+        val addrs = ble.connectedAddresses()
+        btLog("${addrs.size}/$want strip(s) connected")
+        if (addrs.isEmpty()) return 0
+        withContext(kotlinx.coroutines.Dispatchers.IO) { pushBtOffColor(addrs) }
+        return addrs.size
+    }
+
+    /** The shortcut was cancelled (Bluetooth stays on): go back to what was playing. */
+    fun cancelBtOffShortcut() {
+        btLog("Bluetooth stayed on, restoring")
+        ble.frozen = false
+        activeTargets().forEach { it.restore() }
     }
 
     /** Tiny window before the radio dies: freeze everything else, then push color, power on, color. */
-    private fun pushBtOffColor(addrs: List<String>) {
+    private fun pushBtOffColor(addrs: List<String>, timeoutMs: Long = 300) {
         ble.frozen = true
         activeTargets().forEach { it.markColor(btOffColor) }
         addrs.forEach { a ->
             ble.clearLatest(a, StripController.KEY_COLOR)
-            btLog("${ble.displayName(a)}: color " + if (ble.sendUrgent(a, colorBytes(a, btOffColor))) "sent" else "FAILED")
+            btLog("${ble.displayName(a)}: color " + if (ble.sendUrgent(a, colorBytes(a, btOffColor), timeoutMs)) "sent" else "FAILED")
         }
         addrs.forEach { a ->
-            btLog("${ble.displayName(a)}: power on " + if (ble.sendUrgent(a, LedProtocol.power(true, variantFor(a)), 200)) "sent" else "FAILED")
+            btLog("${ble.displayName(a)}: power on " + if (ble.sendUrgent(a, LedProtocol.power(true, variantFor(a)), timeoutMs)) "sent" else "FAILED")
         }
         addrs.forEach { a ->
-            btLog("${ble.displayName(a)}: color again " + if (ble.sendUrgent(a, colorBytes(a, btOffColor), 200)) "sent" else "FAILED")
+            btLog("${ble.displayName(a)}: color again " + if (ble.sendUrgent(a, colorBytes(a, btOffColor), timeoutMs)) "sent" else "FAILED")
         }
     }
 

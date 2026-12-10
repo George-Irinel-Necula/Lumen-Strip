@@ -293,6 +293,16 @@ fun AutoScreen(vm: LedController) {
                 style = MaterialTheme.typography.bodySmall, color = TextLo,
                 modifier = Modifier.padding(top = 8.dp),
             )
+            Text(
+                "Your phone refuses Bluetooth messages once Bluetooth starts shutting down, so the reliable way is to switch the lights first: use \"Lights & BT off\" below, as a Quick Settings tile (edit your quick settings and add it next to Bluetooth), or long-press the app icon.",
+                style = MaterialTheme.typography.bodySmall, color = TextLo,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            Button(
+                onClick = { context.startActivity(android.content.Intent(context, com.necula.lumenstrip.service.BtOffActivity::class.java)) },
+                colors = ButtonDefaults.buttonColors(containerColor = Violet),
+                modifier = Modifier.padding(top = 8.dp),
+            ) { Text("Lights & BT off") }
             TextButton(onClick = { vm.testBtOffColor() }) { Text("Test (without turning Bluetooth off)") }
         }
 
@@ -349,6 +359,7 @@ fun AutoScreen(vm: LedController) {
             initial = slot,
             isNew = slots.none { it.id == slot.id },
             effects = effects,
+            favorites = vm.favorites,
             onDismiss = { editingSlot = null },
             onSave = { vm.saveSlot(it); editingSlot = null },
             onDelete = { vm.deleteSlot(slot); editingSlot = null },
@@ -356,6 +367,7 @@ fun AutoScreen(vm: LedController) {
     }
     if (pickBtOffColor) {
         ColorPickerDialog(
+            favorites = vm.favorites,
             initial = vm.btOffColor,
             onDismiss = { pickBtOffColor = false },
             onPick = { vm.setBtOffColorValue(it); pickBtOffColor = false },
@@ -525,6 +537,7 @@ private fun SlotEditorDialog(
     initial: ScheduleSlot,
     isNew: Boolean,
     effects: List<CustomEffect>,
+    favorites: List<Int>,
     onDismiss: () -> Unit,
     onSave: (ScheduleSlot) -> Unit,
     onDelete: () -> Unit,
@@ -683,6 +696,7 @@ private fun SlotEditorDialog(
     }
     if (showColor) {
         ColorPickerDialog(
+            favorites = favorites,
             initial = color,
             onDismiss = { showColor = false },
             onPick = { color = it; showColor = false },

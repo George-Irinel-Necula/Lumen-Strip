@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Lumen Strip</string>
+    <string name="bt_off_short">Lights &amp; BT off</string>
+    <string name="bt_off_long">Lights to BT-off color, then Bluetooth off</string>
 </resources>
