@@ -60,6 +60,8 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.necula.lumenstrip.LedController
+import com.necula.lumenstrip.ui.components.Help
+import com.necula.lumenstrip.ui.components.InfoButton
 import com.necula.lumenstrip.ble.BleLedManager
 import com.necula.lumenstrip.ble.ProtocolVariant
 import com.necula.lumenstrip.ui.theme.Danger
@@ -171,6 +173,7 @@ fun DeviceSheet(vm: LedController, onDismiss: () -> Unit, onCalibrate: (String) 
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text("Calibration", style = MaterialTheme.typography.labelSmall, color = TextLo)
+                                InfoButton(Help.CAL_SHARE)
                                 Spacer(Modifier.width(8.dp))
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     item {
@@ -201,7 +204,10 @@ fun DeviceSheet(vm: LedController, onDismiss: () -> Unit, onCalibrate: (String) 
                         Icon(Icons.Rounded.Link, null, tint = if (vm.linked) Violet else TextLo)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("Link strips", style = MaterialTheme.typography.titleSmall)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Link strips", style = MaterialTheme.typography.titleSmall)
+                                InfoButton(Help.LINK)
+                            }
                             Text(
                                 if (vm.linked) "All strips do the same thing, perfectly in sync"
                                 else "Each strip has its own color and effect. Pick one at the top.",
@@ -224,7 +230,9 @@ fun DeviceSheet(vm: LedController, onDismiss: () -> Unit, onCalibrate: (String) 
                                 .padding(horizontal = 14.dp, vertical = 12.dp)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Flow offset", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                                Text("Flow offset", style = MaterialTheme.typography.titleSmall)
+                                InfoButton(Help.FLOW)
+                                Spacer(Modifier.weight(1f))
                                 Text(
                                     if (vm.flowOffset <= 0f) "Off" else "${(vm.flowOffset * 100).roundToInt()}% of a color",
                                     style = MaterialTheme.typography.labelLarge, color = Violet,

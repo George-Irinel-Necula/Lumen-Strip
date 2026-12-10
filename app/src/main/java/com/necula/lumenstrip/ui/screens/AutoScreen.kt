@@ -74,6 +74,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import com.necula.lumenstrip.DebugLog
+import com.necula.lumenstrip.ui.components.Help
+import com.necula.lumenstrip.ui.components.InfoButton
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -111,6 +113,7 @@ fun AutoScreen(vm: LedController) {
 
     var editingSlot by remember { mutableStateOf<ScheduleSlot?>(null) }
     var pickBtOffColor by remember { mutableStateOf(false) }
+    var showTrouble by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
     var debugMsg by remember { mutableStateOf<String?>(null) }
     var now by remember { mutableIntStateOf(nowMinutes()) }
@@ -132,49 +135,12 @@ fun AutoScreen(vm: LedController) {
             .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // ---------------------------------------------------------- background
-        ToggleCard(
-            icon = Icons.Rounded.BatteryChargingFull,
-            title = "Background mode",
-            subtitle = "Keeps effects, the schedule and auto-off running with the app closed",
-            checked = vm.backgroundEnabled,
-            onChecked = { enableBackground(it) },
-        ) {
-            Text(
-                "ColorOS kills background apps, so allow these two:",
-                style = MaterialTheme.typography.bodySmall, color = TextLo,
-            )
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = {
-                        context.startActivity(
-                            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
-                        )
-                    },
-                    enabled = !unrestricted,
-                    modifier = Modifier.weight(1f),
-                ) { Text(if (unrestricted) "Battery ✓" else "Battery") }
-                OutlinedButton(
-                    onClick = {
-                        context.startActivity(
-                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
-                        )
-                    },
-                    modifier = Modifier.weight(1f),
-                ) { Text("App settings") }
-            }
-            Text(
-                "In App settings → Battery usage, turn on “Allow background activity”.",
-                style = MaterialTheme.typography.bodySmall, color = TextLo,
-                modifier = Modifier.padding(top = 8.dp),
-            )
-        }
-
+        SectionHeader("Schedule")
         // ------------------------------------------------------------ schedule
         ToggleCard(
             icon = Icons.Rounded.Schedule,
             title = "24h schedule",
+            info = Help.SCHEDULE,
             subtitle = "Each slot runs until the next one starts",
             checked = vm.scheduleEnabled,
             onChecked = { vm.setSchedule(it) },
@@ -188,7 +154,9 @@ fun AutoScreen(vm: LedController) {
             }
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Fade between slots", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                Text("Fade between slots", style = MaterialTheme.typography.labelLarge)
+                InfoButton(Help.SLOT_FADE)
+                Spacer(Modifier.weight(1f))
                 Text(
                     if (vm.scheduleFadeSec == 0) "instant" else "${vm.scheduleFadeSec} s",
                     style = MaterialTheme.typography.labelLarge, color = Violet,
@@ -209,7 +177,10 @@ fun AutoScreen(vm: LedController) {
             val favCount = effects.count { it.favorite }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Surprise me", style = MaterialTheme.typography.titleSmall)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Surprise me", style = MaterialTheme.typography.titleSmall)
+                        InfoButton(Help.SURPRISE)
+                    }
                     Text(
                         if (favCount == 0) "Tap the heart on effects in Studio first."
                         else "Effect and preset slots play a random favorite ($favCount) instead. Off and color slots stay as they are.",
@@ -254,10 +225,12 @@ fun AutoScreen(vm: LedController) {
             }
         }
 
+        SectionHeader("Away & Bluetooth")
         // ------------------------------------------------------------ presence
         ToggleCard(
             icon = Icons.AutoMirrored.Rounded.DirectionsWalk,
             title = "Off when I leave",
+            info = Help.PRESENCE,
             subtitle = "Lights turn off when the signal gets weak and come back when you return",
             checked = vm.presenceEnabled,
             onChecked = { vm.setPresence(it) },
@@ -301,6 +274,7 @@ fun AutoScreen(vm: LedController) {
         ToggleCard(
             icon = Icons.Rounded.BluetoothDisabled,
             title = "Bluetooth-off color",
+            info = Help.BT_OFF,
             subtitle = "When you turn Bluetooth off, the strip switches to this color",
             checked = vm.btOffEnabled,
             onChecked = { vm.setBtOff(it) },
@@ -354,29 +328,53 @@ fun AutoScreen(vm: LedController) {
             TextButton(onClick = { vm.testBtOffColor() }) { Text("Test (without turning Bluetooth off)") }
         }
 
-        // ------------------------------------------------------------ debug log
-        SectionCard("Debug log") {
+        SectionHeader("App & battery")
+        // ---------------------------------------------------------- background
+        ToggleCard(
+            icon = Icons.Rounded.BatteryChargingFull,
+            title = "Background mode",
+            info = Help.BACKGROUND,
+            subtitle = "Keeps effects, the schedule and auto-off running with the app closed",
+            checked = vm.backgroundEnabled,
+            onChecked = { enableBackground(it) },
+        ) {
             Text(
-                "Records Bluetooth on/off, connections, schedule and Bluetooth-off color events. Copy it and paste it in chat when something misbehaves.",
+                "ColorOS kills background apps, so allow these two:",
                 style = MaterialTheme.typography.bodySmall, color = TextLo,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                Button(
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
                     onClick = {
-                        val ver = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
-                        clipboard.setText(AnnotatedString(DebugLog.text(ver)))
-                        debugMsg = "Copied!"
+                        context.startActivity(
+                            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
+                        )
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Violet),
-                ) { Text("Copy debug log") }
-                OutlinedButton(onClick = { DebugLog.clear(); debugMsg = "Cleared" }) { Text("Clear") }
+                    enabled = !unrestricted,
+                    modifier = Modifier.weight(1f),
+                ) { Text(if (unrestricted) "Battery ✓" else "Battery") }
+                OutlinedButton(
+                    onClick = {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                        )
+                    },
+                    modifier = Modifier.weight(1f),
+                ) { Text("App settings") }
             }
-            debugMsg?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = Violet, modifier = Modifier.padding(top = 6.dp)) }
+            Text(
+                "In App settings → Battery usage, turn on “Allow background activity”.",
+                style = MaterialTheme.typography.bodySmall, color = TextLo,
+                modifier = Modifier.padding(top = 8.dp),
+            )
         }
 
         // ---------------------------------------------------------------- fps
         SectionCard("Updates per second", trailing = {
-            Text("${vm.fps}/s", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                InfoButton(Help.FPS)
+                Text("${vm.fps}/s", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            }
         }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Speed, null, tint = TextLo)
@@ -413,6 +411,36 @@ fun AutoScreen(vm: LedController) {
                 )
             }
         }
+        // ------------------------------------------------------ troubleshooting
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { showTrouble = !showTrouble }.padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Troubleshooting", style = MaterialTheme.typography.titleMedium, color = TextLo, modifier = Modifier.weight(1f))
+            Text(if (showTrouble) "Hide" else "Show", style = MaterialTheme.typography.labelLarge, color = Violet)
+        }
+        if (showTrouble) {
+        // ------------------------------------------------------------ debug log
+        SectionCard("Debug log", trailing = { InfoButton(Help.DEBUG) }) {
+            Text(
+                "Records Bluetooth on/off, connections, schedule and Bluetooth-off color events. Copy it and paste it in chat when something misbehaves.",
+                style = MaterialTheme.typography.bodySmall, color = TextLo,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+                Button(
+                    onClick = {
+                        val ver = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
+                        clipboard.setText(AnnotatedString(DebugLog.text(ver)))
+                        debugMsg = "Copied!"
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Violet),
+                ) { Text("Copy debug log") }
+                OutlinedButton(onClick = { DebugLog.clear(); debugMsg = "Cleared" }) { Text("Clear") }
+            }
+            debugMsg?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = Violet, modifier = Modifier.padding(top = 6.dp)) }
+        }
+
+        }
         Spacer(Modifier.height(12.dp))
     }
 
@@ -448,12 +476,18 @@ private fun sliderColors(active: Color) = SliderDefaults.colors(
 )
 
 @Composable
+private fun SectionHeader(t: String) {
+    Text(t, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 10.dp))
+}
+
+@Composable
 private fun ToggleCard(
     icon: ImageVector,
     title: String,
     subtitle: String,
     checked: Boolean,
     onChecked: (Boolean) -> Unit,
+    info: Help? = null,
     content: @Composable () -> Unit,
 ) {
     Column(
@@ -471,7 +505,10 @@ private fun ToggleCard(
             ) { Icon(icon, null, tint = Color.White) }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(title, style = MaterialTheme.typography.titleMedium)
+                    info?.let { InfoButton(it) }
+                }
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = TextLo)
             }
             Spacer(Modifier.width(8.dp))

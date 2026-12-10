@@ -61,6 +61,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.necula.lumenstrip.LedController
+import com.necula.lumenstrip.ui.components.Help
+import com.necula.lumenstrip.ui.components.InfoButton
 import kotlin.math.roundToInt
 import com.necula.lumenstrip.automation.Calibration
 import com.necula.lumenstrip.ble.ColorOrder
@@ -336,6 +338,15 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                             "This takes about a minute and fixes that for this strip."
                     )
                     Spacer(Modifier.height(16.dp))
+                    Text("What each step fixes", style = SectionLabel)
+                    Tip("Wiring: red shows as green, colors swapped")
+                    Tip("White: whites look blue or pink")
+                    Tip("Curve: orange looks yellow, pink looks white-ish")
+                    Tip("Match colors: one color looks a bit off")
+                    Tip("Dim levels: a color pops in suddenly in fades")
+                    Tip("Fade timing & brightness: colors rush or linger, some look brighter")
+                    Spacer(Modifier.height(10.dp))
+                    Text("Before you start", style = SectionLabel)
                     Tip("Dim the room and look straight at the LEDs, not their reflection on the wall.")
                     Tip("Set your phone screen to a normal brightness, with eye comfort / night mode off.")
                     vm.calibrationLink(address)?.let { src ->
@@ -392,7 +403,7 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                     }
                 }
                 1, 2 -> {
-                    Title("Step 1 · Wiring")
+                    Title("Step 1 · Wiring", fixes = "red shows as green, colors swapped", info = Help.WIRING)
                     Body(if (step == 1) "Your strip is now lit in one color. Which one do you see?" else "And now?")
                     Spacer(Modifier.height(20.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -422,7 +433,7 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                     }
                 }
                 3 -> {
-                    Title("Step 2 · White")
+                    Title("Step 2 · White", fixes = "whites look blue or pink", info = Help.WHITE)
                     Body("Look at the strip. What does its white look like? Tap until it looks plain white, then hit Next.")
                     Spacer(Modifier.height(16.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -451,7 +462,7 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                     TextButton(onClick = { temp = 0f; tint = 0f }) { Text("Reset", color = TextLo) }
                 }
                 4 -> {
-                    Title("Step 3 · Color curve")
+                    Title("Step 3 · Color curve", fixes = "orange looks yellow, pink looks white-ish", info = Help.CURVE)
                     Body("Move the slider until the strip looks like the color here. Check a few test colors.")
                     Spacer(Modifier.height(16.dp))
                     Reference(TEST_COLORS[testIdx].second.toComposeColor())
@@ -496,7 +507,7 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                 5 -> {
                     val prev = (anchor + 11) % 12
                     val next = (anchor + 1) % 12
-                    Title("Step 4 · Match each color")
+                    Title("Step 4 · Match each color", fixes = "one color looks a bit off", info = Help.MATCH)
                     Body(
                         "Compare the strip with the color below. Fix it until it looks the same, then tap Looks right. " +
                             "When every color matches standing still, fades flow evenly too."
@@ -564,7 +575,7 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                     TextButton(onClick = { shift[anchor] = 0f; matched.remove(anchor) }) { Text("Reset this color", color = TextLo) }
                 }
                 6 -> {
-                    Title("Step 5 · Dim levels")
+                    Title("Step 5 · Dim levels", fixes = "a color pops in suddenly during fades", info = Help.DIM)
                     Body(
                         "Cheap controllers don't light the LEDs at all below a certain level, which makes fades pause on pure colors and then jump. " +
                             "For each color: tap it, then slide up from zero until the strip just starts to glow."
@@ -610,7 +621,7 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                     Body("Typical values are 5–20%. Leave a color at 0% if it glows right from the start.")
                 }
                 7 -> {
-                    Title("Step 6 · Fade timing")
+                    Title("Step 6 · Fade timing", fixes = "some colors rush by, others linger", info = Help.TIMING)
                     when (tapPhase) {
                         1, 4 -> {
                             Spacer(Modifier.height(20.dp))
@@ -788,7 +799,10 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                                 colors = ButtonDefaults.buttonColors(containerColor = Violet),
                             ) { Text(if (tapResult == null) "Start tap test" else "Run tap test again") }
                             Spacer(Modifier.height(18.dp))
-                            Text("Fine-tune a section", style = SectionLabel)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Fine-tune a section", style = SectionLabel)
+                                InfoButton(Help.FINE_TUNE)
+                            }
                             Body("If one stretch still rushes (like blue → magenta), replay just that part twice as slow and also tap the halfway points.")
                             Spacer(Modifier.height(6.dp))
                             Text("From", style = MaterialTheme.typography.labelLarge)
@@ -809,7 +823,9 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                             val secAvg = (fineFrom until fineTo).map { pace[it % 12] }.average().toFloat()
                             Spacer(Modifier.height(6.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Time for this section", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                                Text("Time for this section", style = MaterialTheme.typography.labelLarge)
+                                InfoButton(Help.SECTION_TIME)
+                                Spacer(Modifier.weight(1f))
                                 Text("×${"%.1f".format(secAvg)}", style = MaterialTheme.typography.labelLarge, color = Violet, fontFamily = FontFamily.Monospace)
                             }
                             Slider(
@@ -841,7 +857,9 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                             )
                             Spacer(Modifier.height(10.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Even brightness", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                                Text("Even brightness", style = MaterialTheme.typography.labelLarge)
+                                InfoButton(Help.EVEN)
+                                Spacer(Modifier.weight(1f))
                                 Text("${(even * 100).roundToInt()}%", style = MaterialTheme.typography.labelLarge, color = Violet, fontFamily = FontFamily.Monospace)
                             }
                             Slider(
@@ -950,8 +968,16 @@ private fun LeanSlider(left: String, right: String, leftColor: Color, rightColor
 }
 
 @Composable
-private fun Title(t: String) {
-    Text(t, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 8.dp, bottom = 8.dp))
+private fun Title(t: String, fixes: String? = null, info: Help? = null) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+        Text(t, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f, fill = false))
+        info?.let { InfoButton(it) }
+    }
+    fixes?.let {
+        Text("Fixes: $it", style = MaterialTheme.typography.labelLarge, color = com.necula.lumenstrip.ui.theme.VioletInk,
+            modifier = Modifier.padding(top = 2.dp))
+    }
+    Spacer(Modifier.height(8.dp))
 }
 
 @Composable
