@@ -259,37 +259,42 @@ class LedController(private val app: Application, private val scope: CoroutineSc
     fun fadeBytes(address: String, from: Int, to: Int, t: Float, wheel: Boolean): ByteArray =
         LedProtocol.color(fadeColorWith(calibrationFor(address), from, to, t, wheel), variantFor(address), colorOrderFor(address))
 
-    private fun fadePath(cal: Calibration, from: Int, to: Int, wheel: Boolean): (Float) -> Int {
-        // calibrate only the two stops, then travel between them on the LED's own colors
+    /** Pale/dark fades: blend the two calibrated stops on the LEDs. */
+    private fun ledBlendPath(cal: Calibration, from: Int, to: Int): (Float) -> Int {
         val a = cal.apply(from)
         val b = cal.apply(to)
-        return if (wheel) { u -> EffectEngine.hueMix(a, b, u) } else { u -> EffectEngine.linearLed(a, b, u) }
+        return { u -> EffectEngine.linearLed(a, b, u) }
     }
 
-    private fun paceTableFor(cal: Calibration, from: Int, to: Int, wheel: Boolean): FloatArray =
+    private fun paceTableFor(cal: Calibration, from: Int, to: Int): FloatArray =
         synchronized(paceCache) {
-            paceCache.getOrPut(PaceKey(cal, from, to, wheel)) {
-                com.necula.lumenstrip.effects.Perceptual.paceTableWeighted(
-                    fadePath(cal, from, to, wheel),
+            paceCache.getOrPut(PaceKey(cal, from, to, false)) {
+                com.necula.lumenstrip.effects.Perceptual.paceTable(
+                    ledBlendPath(cal, from, to),
                     com.necula.lumenstrip.effects.Perceptual::oklabLed,
-                    cal::paceWeight,
                 )
             }
         }
 
-    /** Final LED color for "t of the way from → to" with calibration [cal] and its pacing. */
+    /**
+     * Final LED color for "t of the way from → to" with calibration [cal].
+     * Vivid colors walk the app's color wheel at a steady speed and every frame is
+     * calibrated, so once each color matches standing still, the fade flows evenly.
+     */
     fun fadeColorWith(cal: Calibration, from: Int, to: Int, t: Float, wheel: Boolean): Int {
         if (t <= 0f || from == to) return cal.lift(cal.apply(from))
         if (t >= 1f) return cal.lift(cal.apply(to))
-        val u = com.necula.lumenstrip.effects.Perceptual.remap(paceTableFor(cal, from, to, wheel), t)
-        return cal.lift(fadePath(cal, from, to, wheel)(u))
+        if (wheel) return cal.lift(cal.apply(EffectEngine.hueMix(from, to, t)))
+        val u = com.necula.lumenstrip.effects.Perceptual.remap(paceTableFor(cal, from, to), t)
+        return cal.lift(ledBlendPath(cal, from, to)(u))
     }
 
-    /** How long the fade a→b should take compared to other fades (uses the strip's pacing). */
+    /** How long the fade a→b should take compared to other fades. */
     fun paceDistance(address: String?, a: Int, b: Int, cal: Calibration? = null): Float {
-        val c = cal ?: address?.let { calibrationFor(it) } ?: Calibration()
         val wheel = EffectEngine.isVivid(a) && EffectEngine.isVivid(b)
-        return com.necula.lumenstrip.effects.Perceptual.length(paceTableFor(c, a, b, wheel))
+        if (wheel) return EffectEngine.colorDistance(a, b) // steady speed around the wheel
+        val c = cal ?: address?.let { calibrationFor(it) } ?: Calibration()
+        return com.necula.lumenstrip.effects.Perceptual.length(paceTableFor(c, a, b))
     }
 
     /** Send an already-calibrated LED color to one strip (calibration wizard previews). */

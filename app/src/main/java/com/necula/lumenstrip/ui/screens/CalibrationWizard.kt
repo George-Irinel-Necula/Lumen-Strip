@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -97,7 +98,8 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
     var gamma by remember { mutableFloatStateOf(start.gamma) }
     var testIdx by remember { mutableIntStateOf(0) }
     val shift = remember { mutableStateListOf<Float>().apply { addAll(start.hueShift) } }
-    var anchor by remember { mutableIntStateOf(9) } // start on Violet
+    var anchor by remember { mutableIntStateOf(0) } // guided matching starts on red
+    val matched = remember { mutableStateListOf<Int>() }
     var noLight by remember { mutableStateOf(false) }
     var lowR by remember { mutableFloatStateOf(start.lowR) }
     var lowG by remember { mutableFloatStateOf(start.lowG) }
@@ -109,7 +111,7 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
     var focusMode by remember { mutableStateOf(false) } // true = fade around the selected color only
     var focusSec by remember { mutableFloatStateOf(1f) } // around-color test: seconds per transition
 
-    fun cal() = Calibration(gr, gg, gb, gamma, temp, tint, shift.toList(), lowR, lowG, lowB, pace.toList())
+    fun cal() = Calibration(gr, gg, gb, gamma, temp, tint, shift.toList(), lowR, lowG, lowB, Calibration.NO_PACE)
     fun nudge(dTemp: Float, dTint: Float) {
         temp = (temp + dTemp).coerceIn(-1f, 1f)
         tint = (tint + dTint).coerceIn(-1f, 1f)
@@ -257,7 +259,7 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                     if (!start.isDefault) {
                         Spacer(Modifier.height(16.dp))
                         OutlinedButton(onClick = { step = 5 }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Just fine-tune individual colors")
+                            Text("Just match colors")
                         }
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(onClick = { step = 6 }, modifier = Modifier.fillMaxWidth()) {
@@ -265,7 +267,7 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                         }
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(onClick = { step = 7 }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Just tune fade pacing")
+                            Text("Just check fades")
                         }
                         TextButton(onClick = { vm.resetCalibration(address); close() }) {
                             Text(
@@ -379,54 +381,74 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                     Body("Tip: most strips look right somewhere around 2.0–2.4. If one color still won't match, you can fix it on its own in the next step.")
                 }
                 5 -> {
-                    Title("Step 4 · Fine-tune colors")
-                    Body("Pick a color and compare it with the strip. Tap what it leans toward until it matches. Colors in between blend automatically.")
-                    Spacer(Modifier.height(16.dp))
-                    Reference(anchorColor(anchor).toComposeColor())
-                    Spacer(Modifier.height(14.dp))
-                    (0 until 12).chunked(6).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 10.dp)) {
-                            row.forEach { i ->
-                                val adjusted = shift[i] != 0f
-                                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Box(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .aspectRatio(1f)
-                                            .clip(CircleShape)
-                                            .background(anchorColor(i).toComposeColor())
-                                            .border(if (i == anchor) 3.dp else 0.dp, Color.White, CircleShape)
-                                            .clickable { anchor = i }
-                                    )
-                                    Spacer(Modifier.height(4.dp))
-                                    Box(Modifier.size(5.dp).clip(CircleShape).background(if (adjusted) Violet else Color.Transparent))
-                                }
-                            }
-                        }
-                    }
                     val prev = (anchor + 11) % 12
                     val next = (anchor + 1) % 12
+                    Title("Step 4 · Match each color")
+                    Body(
+                        "Compare the strip with the color below. Fix it until it looks the same, then tap Looks right. " +
+                            "When every color matches standing still, fades flow evenly too."
+                    )
+                    Spacer(Modifier.height(14.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(Calibration.ANCHORS[anchor].uppercase(), style = SectionLabel, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { shift[anchor] = 0f }) { Text("Reset color", color = TextLo) }
+                        Text("${matched.size} / 12 matched", style = MaterialTheme.typography.labelLarge, color = Violet)
                     }
+                    Spacer(Modifier.height(8.dp))
+                    Box(
+                        Modifier.fillMaxWidth().height(120.dp).clip(RoundedCornerShape(24.dp))
+                            .background(anchorColor(anchor).toComposeColor())
+                    )
+                    Spacer(Modifier.height(14.dp))
                     Text("On the strip it looks…", style = MaterialTheme.typography.bodyMedium, color = TextLo)
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         // looks too much like the previous color → lean toward the next one
                         NudgeButton("Too ${Calibration.ANCHORS[prev].lowercase()}", anchorColor(prev).toComposeColor(), Modifier.weight(1f)) {
                             shift[anchor] = (shift[anchor] + 0.1f).coerceIn(-1f, 1f)
+                            matched.remove(anchor)
                         }
                         NudgeButton("Too ${Calibration.ANCHORS[next].lowercase()}", anchorColor(next).toComposeColor(), Modifier.weight(1f)) {
                             shift[anchor] = (shift[anchor] - 0.1f).coerceIn(-1f, 1f)
+                            matched.remove(anchor)
                         }
                     }
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = {
+                            if (anchor !in matched) matched.add(anchor)
+                            val nextUnmatched = (1..12).map { (anchor + it) % 12 }.firstOrNull { it !in matched }
+                            if (nextUnmatched == null) step = 6 else anchor = nextUnmatched
+                        },
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Violet),
+                    ) { Text("Looks right  →") }
+                    Spacer(Modifier.height(14.dp))
+                    // overview: tap any color to jump to it
+                    (0 until 12).chunked(6).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+                            row.forEach { i ->
+                                Box(
+                                    Modifier
+                                        .weight(1f)
+                                        .aspectRatio(1f)
+                                        .clip(CircleShape)
+                                        .background(anchorColor(i).toComposeColor())
+                                        .border(if (i == anchor) 3.dp else 0.dp, Color.White, CircleShape)
+                                        .clickable { anchor = i },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (i in matched) Icon(Icons.Rounded.Check, null, tint = Color.Black.copy(alpha = 0.6f), modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
                     LeanSlider(
                         left = Calibration.ANCHORS[prev], right = Calibration.ANCHORS[next],
                         leftColor = anchorColor(prev).toComposeColor(), rightColor = anchorColor(next).toComposeColor(),
                         value = shift[anchor],
-                    ) { shift[anchor] = it }
+                    ) { shift[anchor] = it; matched.remove(anchor) }
+                    TextButton(onClick = { shift[anchor] = 0f; matched.remove(anchor) }) { Text("Reset this color", color = TextLo) }
                 }
                 6 -> {
                     Title("Step 5 · Dim levels")
@@ -475,13 +497,12 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                     Body("Typical values are 5–20%. Leave a color at 0% if it glows right from the start.")
                 }
                 7 -> {
-                    Title("Step 6 · Fade pacing")
+                    Title("Step 6 · Check the fades")
                     Body(
-                        "Your strip is playing a slow rainbow. Every color should get about the same time. " +
-                            "If one lingers or flashes by, tap that color below and fix it."
+                        "Your strip is playing a test rainbow. If a color looks wrong while it fades, tap it below and " +
+                            "choose Fix this color: it's the color match that needs a touch."
                     )
                     Spacer(Modifier.height(12.dp))
-                    // what the strip is testing
                     Row(
                         Modifier.clip(RoundedCornerShape(50)).background(Surface1).padding(4.dp)
                     ) {
@@ -532,55 +553,26 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                             colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Violet, inactiveTrackColor = Surface3),
                         )
                     }
-                    Row {
-                        Text("Fast", style = MaterialTheme.typography.labelSmall, color = TextLo, modifier = Modifier.weight(1f))
-                        Text("Slow", style = MaterialTheme.typography.labelSmall, color = TextLo)
-                    }
                     Spacer(Modifier.height(12.dp))
                     (0 until 12).chunked(6).forEach { row ->
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 10.dp)) {
                             row.forEach { i ->
-                                val w = pace[i]
-                                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Box(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .aspectRatio(1f)
-                                            .clip(CircleShape)
-                                            .background(anchorColor(i).toComposeColor())
-                                            .border(if (i == paceSel) 3.dp else 0.dp, Color.White, CircleShape)
-                                            .clickable { paceSel = i; focusMode = true }
-                                    )
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        if (w == 1f) "·" else if (w > 1f) "+" else "−",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (w == 1f) TextLo else Violet,
-                                    )
-                                }
+                                Box(
+                                    Modifier
+                                        .weight(1f)
+                                        .aspectRatio(1f)
+                                        .clip(CircleShape)
+                                        .background(anchorColor(i).toComposeColor())
+                                        .border(if (i == paceSel) 3.dp else 0.dp, Color.White, CircleShape)
+                                        .clickable { paceSel = i; focusMode = true }
+                                )
                             }
                         }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(Calibration.ANCHORS[paceSel].uppercase(), style = SectionLabel, modifier = Modifier.weight(1f))
-                        Text(
-                            "${"%.2f".format(pace[paceSel])}× time",
-                            style = MaterialTheme.typography.labelLarge, color = Violet, fontFamily = FontFamily.Monospace,
-                        )
-                        TextButton(onClick = { pace[paceSel] = 1f }) { Text("Reset", color = TextLo) }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        NudgeButton("Lingers", Color(0xFF7FA8FF), Modifier.weight(1f)) {
-                            pace[paceSel] = (pace[paceSel] / 1.25f).coerceIn(0.2f, 5f)
-                        }
-                        NudgeButton("Too quick", Color(0xFFFFC266), Modifier.weight(1f)) {
-                            pace[paceSel] = (pace[paceSel] * 1.25f).coerceIn(0.2f, 5f)
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Body("\"Lingers\" gives that color less time, \"Too quick\" gives it more. Changes show on the strip within a few seconds. Neighboring colors blend smoothly.")
-                    TextButton(onClick = { for (k in 0 until 12) pace[k] = 1f }) { Text("Reset all", color = TextLo) }
+                    OutlinedButton(
+                        onClick = { anchor = paceSel; matched.remove(paceSel); step = 5 },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Fix ${Calibration.ANCHORS[paceSel].lowercase()}'s color") }
                 }
                 else -> {
                     Title("All set")

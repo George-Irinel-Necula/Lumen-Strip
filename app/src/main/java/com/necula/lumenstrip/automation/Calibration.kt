@@ -175,7 +175,7 @@ data class Calibration(
     companion object {
         val NO_SHIFT: List<Float> = List(12) { 0f }
         val NO_PACE: List<Float> = List(12) { 1f }
-        const val MAX_SHIFT_DEG = 30f
+        const val MAX_SHIFT_DEG = 40f
         const val MIN_GAP_DEG = 8f
 
         /** Anchor names + hue (degrees), every 30°. */
