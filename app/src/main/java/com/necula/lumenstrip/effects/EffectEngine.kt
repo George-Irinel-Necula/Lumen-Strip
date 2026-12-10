@@ -27,7 +27,8 @@ import kotlin.random.Random
  */
 class EffectEngine(
     private val scope: CoroutineScope,
-    private val output: (from: Int, to: Int, t: Float, wheel: Boolean) -> Unit,
+    /** [pos] = position in the color list (index + t) for fades, -1 otherwise (used for the flow offset) */
+    private val output: (from: Int, to: Int, t: Float, wheel: Boolean, pos: Float) -> Unit,
     /** how long the fade a→b should take relative to others (per-strip pacing); null = default */
     private val distance: ((Int, Int) -> Float)? = null,
 ) {
@@ -46,6 +47,7 @@ class EffectEngine(
         stop()
         lastKey = Long.MIN_VALUE
         speed = effect.speed
+        colors = effect.colors.ifEmpty { listOf(0xFFFFFF) }
         _runningId.value = effect.id
         job = scope.launch(Dispatchers.Default) { runEffect(effect) }
     }
@@ -63,7 +65,7 @@ class EffectEngine(
 
     private fun emit(c: Int) = emitFade(c, c, 0f)
 
-    private fun emitFade(from: Int, to: Int, t: Float, wheel: Boolean = false) {
+    private fun emitFade(from: Int, to: Int, t: Float, wheel: Boolean = false, pos: Float = -1f) {
         val tt = t.coerceIn(0f, 1f)
         _liveColor.value = when {
             tt <= 0f -> from
@@ -75,11 +77,15 @@ class EffectEngine(
             ((tt * 1000f).roundToInt().toLong() shl 1) xor (if (wheel) 1L else 0L)
         if (key == lastKey) return // nothing changed, save a Bluetooth packet
         lastKey = key
-        output(from, to, tt, wheel)
+        output(from, to, tt, wheel, pos)
     }
 
     /** Updates per second sent to the strip (user setting, 5..25). Lower = less battery. */
     @Volatile var fps: Int = 15
+
+    /** colors of the effect that's playing (for strips that trail behind, see the flow offset) */
+    @Volatile var colors: List<Int> = emptyList()
+        private set
 
     @Suppress("UNUSED_PARAMETER")
     private fun frameFor(stepMs: Long): Long = (1000L / fps.coerceIn(1, 60)).coerceAtLeast(16L)
@@ -100,7 +106,7 @@ class EffectEngine(
                     val wheel = isVivid(from) && isVivid(to)
                     for (f in 0..frames) {
                         val t = f / frames.toFloat()
-                        emitFade(from, to, t, wheel)
+                        emitFade(from, to, t, wheel, pos = (i % cols.size) + t)
                         delay(frame)
                     }
                 }

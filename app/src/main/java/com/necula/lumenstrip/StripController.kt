@@ -48,10 +48,25 @@ class StripController(
     var currentMode: Mode = Mode.Solid(color)
     private var modeBeforeOff: Mode = Mode.Solid(color)
 
-    val engine = EffectEngine(
+    val engine: EffectEngine = EffectEngine(
         scope,
-        output = { from, to, t, wheel ->
-            for (a in destinations()) hub.ble.sendLatest(a, KEY_COLOR, hub.fadeBytes(a, from, to, t, wheel))
+        output = { from, to, t, wheel, pos ->
+            val off = hub.flowOffset
+            val cols: List<Int> = engine.colors
+            destinations().forEachIndexed { k, a ->
+                if (k == 0 || off <= 0f || pos < 0f || cols.size < 2) {
+                    hub.ble.sendLatest(a, KEY_COLOR, hub.fadeBytes(a, from, to, t, wheel))
+                } else {
+                    // RGBIC-style flow: each next strip trails the first by [off] of a color
+                    val n = cols.size
+                    val p = (((pos - k * off) % n) + n) % n
+                    val s = kotlin.math.floor(p).toInt() % n
+                    val f = cols[s]
+                    val g = cols[(s + 1) % n]
+                    val w = EffectEngine.isVivid(f) && EffectEngine.isVivid(g)
+                    hub.ble.sendLatest(a, KEY_COLOR, hub.fadeBytes(a, f, g, p - kotlin.math.floor(p), w))
+                }
+            }
         },
         distance = { a, b -> hub.paceDistance(destinations().firstOrNull(), a, b) },
     )

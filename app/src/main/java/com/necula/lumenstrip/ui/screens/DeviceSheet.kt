@@ -39,6 +39,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -55,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.necula.lumenstrip.LedController
 import com.necula.lumenstrip.ble.BleLedManager
@@ -210,6 +213,35 @@ fun DeviceSheet(vm: LedController, onDismiss: () -> Unit, onCalibrate: (String) 
                             onCheckedChange = { vm.setLinkedMode(it) },
                             colors = SwitchDefaults.colors(checkedTrackColor = Violet, checkedThumbColor = Color.White),
                         )
+                    }
+                    if (vm.linked) {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Surface2)
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Flow offset", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                                Text(
+                                    if (vm.flowOffset <= 0f) "Off" else "${(vm.flowOffset * 100).roundToInt()}% of a color",
+                                    style = MaterialTheme.typography.labelLarge, color = Violet,
+                                )
+                            }
+                            Slider(
+                                value = vm.flowOffset,
+                                onValueChange = { vm.setFlowOffsetValue((it * 20f).roundToInt() / 20f) },
+                                onValueChangeFinished = { vm.commitFlowOffset() },
+                                valueRange = 0f..1.5f,
+                                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Violet, inactiveTrackColor = Surface3),
+                            )
+                            Text(
+                                "RGBIC look: during fade effects, the second strip runs a little behind the first, so the colors flow from one to the other. Small values (20–40%) give a slightly different tint.",
+                                style = MaterialTheme.typography.bodySmall, color = TextLo,
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(20.dp))

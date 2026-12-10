@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -81,6 +82,19 @@ class LedController(private val app: Application, private val scope: CoroutineSc
     /** true = all strips do the same thing; false = control each one on its own */
     var linked by mutableStateOf(prefs.getBoolean("linked", true))
         private set
+
+    /** Linked fades: how far (in colors, 0..1.5) each next strip trails the first. 0 = identical. */
+    var flowOffset by mutableFloatStateOf(prefs.getFloat("flow_offset", 0f))
+        private set
+
+    fun setFlowOffsetValue(v: Float) {
+        flowOffset = v.coerceIn(0f, 1.5f)
+    }
+
+    fun commitFlowOffset() {
+        prefs.edit().putFloat("flow_offset", flowOffset).apply()
+        group.engine.resend()
+    }
     var selectedAddress by mutableStateOf(prefs.getString("selected", null))
         private set
 
