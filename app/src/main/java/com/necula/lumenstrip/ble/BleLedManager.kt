@@ -345,6 +345,10 @@ class BleLedManager(private val context: Context, private val scope: CoroutineSc
     fun sendLastChance(address: String, data: ByteArray): String =
         links_[address]?.writeAllWays(data) ?: "not connected"
 
+    /** Fast write that retries "busy" (201) answers every few ms until [deadline] (uptime ms). */
+    fun sendFast(address: String, data: ByteArray, deadline: Long): String =
+        links_[address]?.writeFast(data, deadline) ?: "not connected"
+
     // -------------------------------------------------------------------- link
 
     private inner class Link(val address: String) {
@@ -550,6 +554,23 @@ class BleLedManager(private val context: Context, private val scope: CoroutineSc
                 Thread.sleep(15)
             }
             return false
+        }
+
+        @Suppress("DEPRECATION")
+        fun writeFast(data: ByteArray, deadline: Long): String {
+            val g = gatt ?: return "no gatt"
+            val c = writeChar ?: return "no characteristic"
+            var tries = 0
+            while (true) {
+                tries++
+                val r = try {
+                    if (Build.VERSION.SDK_INT >= 33) g.writeCharacteristic(c, data, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)
+                    else { c.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE; c.value = data; if (g.writeCharacteristic(c)) 0 else 201 }
+                } catch (e: Exception) { return e.javaClass.simpleName }
+                if (r == 0) return if (tries == 1) "ok" else "ok (try $tries)"
+                if (r != 201 || android.os.SystemClock.uptimeMillis() >= deadline) return "code $r after $tries tries"
+                Thread.sleep(3)
+            }
         }
 
         @Suppress("DEPRECATION")
