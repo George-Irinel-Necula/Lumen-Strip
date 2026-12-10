@@ -32,6 +32,8 @@ data class CustomEffect(
     val series: String? = null,
     /** when it was added (ms), for sorting */
     val createdAt: Long = System.currentTimeMillis(),
+    /** starred: shows under Favorites and is used by "Surprise me" */
+    val favorite: Boolean = false,
 ) {
     /** How long color [i] lasts (fade/jump/breathe/strobe step starting at that color). */
     fun lengthOf(i: Int): Int = durations?.getOrNull(i) ?: stepMs
@@ -49,6 +51,7 @@ data class CustomEffect(
         put("cat", category)
         series?.let { put("series", it) }
         put("created", createdAt)
+        put("fav", favorite)
     }
 
     companion object {
@@ -68,6 +71,7 @@ data class CustomEffect(
                 category = o.optString("cat", "").ifBlank { BUILTIN_TAGS[o.getString("name")]?.first ?: CAT_MINE },
                 series = if (o.has("series")) o.getString("series") else BUILTIN_TAGS[o.getString("name")]?.second,
                 createdAt = o.optLong("created", 0L),
+                favorite = o.optBoolean("fav", false),
             )
         }
 

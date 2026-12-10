@@ -26,6 +26,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
@@ -77,7 +80,9 @@ fun StudioScreen(vm: LedController, onEdit: (CustomEffect) -> Unit) {
     var cat by rememberSaveable { mutableStateOf("all") }
     var series by rememberSaveable { mutableStateOf<String?>(null) }
     var sort by rememberSaveable { mutableStateOf(0) } // 0 newest, 1 oldest, 2 A-Z
-    val inCat = effects.filter { cat == "all" || it.category == cat }
+    val inCat = effects.filter { cat == "all" || (cat == "fav" && it.favorite) || it.category == cat }
+    val favCount = effects.count { it.favorite }
+    var surpriseMsg by remember { mutableStateOf<String?>(null) }
     val seriesList = inCat.mapNotNull { it.series }.distinct().sorted()
     if (series != null && series !in seriesList) series = null
     val shown = inCat.filter { series == null || it.series == series }.let { l ->
@@ -104,11 +109,30 @@ fun StudioScreen(vm: LedController, onEdit: (CustomEffect) -> Unit) {
             }
             Spacer(Modifier.height(6.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(listOf("all" to "All", CustomEffect.CAT_MINE to "Mine", CustomEffect.CAT_GENERAL to "General",
+                items(listOf("all" to "All", "fav" to "Favorites", CustomEffect.CAT_MINE to "Mine", CustomEffect.CAT_GENERAL to "General",
                     CustomEffect.CAT_GAMES to "Games", CustomEffect.CAT_ANIME to "Anime")) { (key, label) ->
                     FilterPill(label, cat == key) { cat = key; series = null }
                 }
             }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(50))
+                    .background(if (favCount > 0) Violet else Surface1)
+                    .clickable {
+                        surpriseMsg = if (vm.surpriseNow()) null else "Tap the heart on a few effects first"
+                    }
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Icon(Icons.Rounded.Shuffle, null, tint = if (favCount > 0) Color.White else TextLo, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (favCount > 0) "Surprise me · $favCount favorites" else "Surprise me",
+                    style = MaterialTheme.typography.labelLarge, color = if (favCount > 0) Color.White else TextLo,
+                )
+            }
+            surpriseMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = TextLo, modifier = Modifier.padding(top = 4.dp)) }
             if (seriesList.isNotEmpty()) {
                 Spacer(Modifier.height(6.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -122,6 +146,7 @@ fun StudioScreen(vm: LedController, onEdit: (CustomEffect) -> Unit) {
                 Text(
                     if (effects.isEmpty()) "No effects yet. Tap “New effect” to build one."
                     else if (cat == CustomEffect.CAT_MINE) "No effects of your own yet. Tap “New effect” to build one."
+                    else if (cat == "fav") "No favorites yet. Tap the heart on an effect to add it."
                     else "Nothing here.",
                     color = TextLo,
                 )
@@ -133,6 +158,7 @@ fun StudioScreen(vm: LedController, onEdit: (CustomEffect) -> Unit) {
                 playing = running == e.id,
                 onPlay = { vm.toggleCustom(e) },
                 onEdit = { onEdit(e) },
+                onFav = { vm.toggleFavoriteEffect(e) },
                 onSpeed = { vm.setPlayingSpeed(it) },
                 onSpeedDone = { vm.commitPlayingSpeed() },
             )
@@ -160,6 +186,7 @@ private fun EffectCard(
     playing: Boolean,
     onPlay: () -> Unit,
     onEdit: () -> Unit,
+    onFav: () -> Unit,
     onSpeed: (Float) -> Unit,
     onSpeedDone: () -> Unit,
 ) {
@@ -189,6 +216,13 @@ private fun EffectCard(
                         (if (effect.speed != 1f) " · ${com.necula.lumenstrip.ui.components.formatSpeed(effect.speed)}" else "") +
                         " · ${effect.colors.size} colors",
                     style = MaterialTheme.typography.bodySmall, color = TextLo,
+                )
+            }
+            IconButton(onClick = onFav) {
+                Icon(
+                    if (effect.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    if (effect.favorite) "Remove from favorites" else "Add to favorites",
+                    tint = if (effect.favorite) Violet else TextLo,
                 )
             }
             IconButton(onClick = onEdit) { Icon(Icons.Rounded.Edit, "Edit", tint = TextLo) }

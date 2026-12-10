@@ -205,6 +205,41 @@ fun AutoScreen(vm: LedController) {
                 "When a new slot starts, the strip fades into it. Turning off fades out to dark first.",
                 style = MaterialTheme.typography.bodySmall, color = TextLo,
             )
+            Spacer(Modifier.height(14.dp))
+            val favCount = effects.count { it.favorite }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Surprise me", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        if (favCount == 0) "Tap the heart on effects in Studio first."
+                        else "Effect and preset slots play a random favorite ($favCount) instead. Off and color slots stay as they are.",
+                        style = MaterialTheme.typography.bodySmall, color = TextLo,
+                    )
+                }
+                Switch(
+                    checked = vm.surpriseEnabled,
+                    onCheckedChange = { vm.setSurprise(it) },
+                    enabled = favCount > 0 || vm.surpriseEnabled,
+                    colors = SwitchDefaults.colors(checkedTrackColor = Violet, checkedThumbColor = Color.White),
+                )
+            }
+            if (vm.surpriseEnabled) {
+                Spacer(Modifier.height(8.dp))
+                Text("New pick", style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(0 to "Each slot", 15 to "15 min", 30 to "30 min", 60 to "1 h").forEach { (m, label) ->
+                        val sel = vm.surpriseEveryMin == m
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (sel) Color.White else TextLo,
+                            modifier = Modifier.clip(RoundedCornerShape(50)).background(if (sel) Violet else Surface2)
+                                .clickable { vm.setSurpriseEvery(m) }.padding(horizontal = 12.dp, vertical = 7.dp),
+                        )
+                    }
+                }
+            }
             Spacer(Modifier.height(10.dp))
             OutlinedButton(
                 onClick = {

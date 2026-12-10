@@ -183,6 +183,57 @@ class LedController(private val app: Application, private val scope: CoroutineSc
     fun commitBrightness() = focused.commitBrightness()
     fun playHw(code: Int) = focused.playHw(code)
     fun toggleCustom(e: CustomEffect) = focused.toggleCustom(e)
+
+    // ------------------------------------------------------ favorites + surprise me
+
+    fun toggleFavoriteEffect(e: CustomEffect) = saveEffect(e.copy(favorite = !e.favorite))
+
+    /** "Surprise me" in the schedule: effect/preset slots play a random favorite effect instead. */
+    var surpriseEnabled by mutableStateOf(prefs.getBoolean("surprise_on", false))
+        private set
+    /** pick a new favorite every N minutes during a surprise slot (0 = once per slot) */
+    var surpriseEveryMin by mutableIntStateOf(prefs.getInt("surprise_every", 0))
+        private set
+    private var surpriseLastId: String? = null
+    private var surprisePickedAt = 0L
+    private var surpriseSlotActive = false
+
+    private fun randomFavorite(): CustomEffect? {
+        val favs = _effects.value.filter { it.favorite }
+        if (favs.isEmpty()) return null
+        val pool = favs.filter { it.id != surpriseLastId }.ifEmpty { favs }
+        return pool.random().also { surpriseLastId = it.id }
+    }
+
+    fun setSurprise(on: Boolean) {
+        surpriseEnabled = on
+        prefs.edit().putBoolean("surprise_on", on).apply()
+        lastSlotId = null
+        tickSchedule(force = true)
+    }
+
+    fun setSurpriseEvery(min: Int) {
+        surpriseEveryMin = min
+        prefs.edit().putInt("surprise_every", min).apply()
+    }
+
+    /** Studio's "Surprise me" button: play a random favorite right now. */
+    fun surpriseNow(): Boolean {
+        val e = randomFavorite() ?: return false
+        DebugLog.log("Surprise me: ${e.name}")
+        focused.playCustom(e)
+        return true
+    }
+
+    private fun tickSurpriseShuffle() {
+        if (!scheduleEnabled || !surpriseEnabled || !surpriseSlotActive || surpriseEveryMin <= 0 || away) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - surprisePickedAt < surpriseEveryMin * 60_000L) return
+        val e = randomFavorite() ?: return
+        surprisePickedAt = now
+        DebugLog.log("Surprise me: shuffled to ${e.name}")
+        activeTargets().forEach { it.transitionTo(com.necula.lumenstrip.automation.Mode.Custom(e.id), scheduleFadeSec * 1000L) }
+    }
     fun playCustom(e: CustomEffect) = focused.playCustom(e)
     fun stopEffect() = focused.stopEffect()
 
@@ -516,6 +567,7 @@ class LedController(private val app: Application, private val scope: CoroutineSc
         scope.launch {
             while (true) {
                 tickSchedule()
+                tickSurpriseShuffle()
                 delay(15_000)
             }
         }
@@ -610,7 +662,18 @@ class LedController(private val app: Application, private val scope: CoroutineSc
         if (!force && slot.id == lastSlotId) return
         lastSlotId = slot.id
         DebugLog.log("Schedule: slot ${com.necula.lumenstrip.automation.formatTime(slot.startMin)} ${slot.action} starts (away=$away)")
-        val mode = slot.toMode()
+        var mode = slot.toMode()
+        surpriseSlotActive = false
+        val replaceable = slot.action == com.necula.lumenstrip.automation.SlotAction.CUSTOM ||
+            slot.action == com.necula.lumenstrip.automation.SlotAction.PRESET
+        if (surpriseEnabled && replaceable) {
+            randomFavorite()?.let { e ->
+                mode = com.necula.lumenstrip.automation.Mode.Custom(e.id)
+                surpriseSlotActive = true
+                surprisePickedAt = android.os.SystemClock.elapsedRealtime()
+                DebugLog.log("Surprise me: ${e.name}")
+            }
+        }
         activeTargets().forEach { t ->
             if (away) t.planMode(mode, slot.brightness) else t.transitionTo(mode, scheduleFadeSec * 1000L, slot.brightness)
         }
