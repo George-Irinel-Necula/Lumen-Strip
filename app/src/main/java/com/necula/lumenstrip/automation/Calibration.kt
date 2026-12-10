@@ -1,0 +1,152 @@
+package com.necula.lumenstrip.automation
+
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.floor
+import kotlin.math.pow
+import kotlin.math.roundToInt
+
+/**
+ * Per-strip color correction so the strip matches the colors shown in the app.
+ *
+ * 1. [gamma] fixes the LED brightness curve (mid values look too bright on LEDs).
+ * 2. [hueShift] = per-color tweaks: 12 anchors around the color wheel (every 30°), each
+ *    leaning toward its neighbor (-1 = previous color, +1 = next color, up to 30°). Colors
+ *    between anchors blend the two nearest, and the shift scales with saturation, so
+ *    whites and pastels are barely touched.
+ * 3. [r],[g],[b] = white balance gains (made from [temp]/[tint]).
+ * Finally the result is rescaled so brightness stays the same: only the tint changes.
+ */
+data class Calibration(
+    val r: Float = 1f,
+    val g: Float = 1f,
+    val b: Float = 1f,
+    val gamma: Float = 1f,
+    val temp: Float = 0f,
+    val tint: Float = 0f,
+    val hueShift: List<Float> = NO_SHIFT,
+) {
+    private val hasShift = hueShift.any { it != 0f }
+
+    fun apply(rgb: Int): Int {
+        var ir = ((rgb shr 16) and 0xff) / 255f
+        var ig = ((rgb shr 8) and 0xff) / 255f
+        var ib = (rgb and 0xff) / 255f
+
+        if (hasShift) {
+            val max = maxOf(ir, ig, ib)
+            val min = minOf(ir, ig, ib)
+            val sat = if (max == 0f) 0f else (max - min) / max
+            if (sat > 0f) {
+                val h = hue(ir, ig, ib, max, min)
+                val shift = shiftAt(h) * MAX_SHIFT_DEG * sat
+                if (shift != 0f) {
+                    val out = hsvToRgb((h + shift + 360f) % 360f, sat, max)
+                    ir = out[0]; ig = out[1]; ib = out[2]
+                }
+            }
+        }
+
+        fun curve(n: Float) = if (gamma == 1f) n else n.toDouble().pow(gamma.toDouble()).toFloat()
+        var cr = curve(ir)
+        var cg = curve(ig)
+        var cb = curve(ib)
+
+        cr *= r
+        cg *= g
+        cb *= b
+
+        // Calibration only changes the tint, never the brightness: scale the result so its
+        // strongest channel is exactly as bright as the strongest channel of the input.
+        val inMax = maxOf(ir, ig, ib)
+        val outMax = maxOf(cr, cg, cb)
+        val k = if (outMax > 0f) inMax / outMax else 0f
+
+        val rr = (cr * k * 255f).roundToInt().coerceIn(0, 255)
+        val gg = (cg * k * 255f).roundToInt().coerceIn(0, 255)
+        val bb = (cb * k * 255f).roundToInt().coerceIn(0, 255)
+        return (rr shl 16) or (gg shl 8) or bb
+    }
+
+    /** Blended lean (-1..1) for a hue in degrees. */
+    private fun shiftAt(h: Float): Float {
+        val pos = (h / 30f).let { if (it >= 12f) it - 12f else it }
+        val i0 = floor(pos).toInt() % 12
+        val i1 = (i0 + 1) % 12
+        val t = pos - floor(pos)
+        return hueShift[i0] * (1 - t) + hueShift[i1] * t
+    }
+
+    private fun hsvToRgb(h: Float, s: Float, v: Float): FloatArray {
+        val c = v * s
+        val x = c * (1 - kotlin.math.abs((h / 60f) % 2f - 1))
+        val m = v - c
+        val (r, g, b) = when {
+            h < 60f -> Triple(c, x, 0f)
+            h < 120f -> Triple(x, c, 0f)
+            h < 180f -> Triple(0f, c, x)
+            h < 240f -> Triple(0f, x, c)
+            h < 300f -> Triple(x, 0f, c)
+            else -> Triple(c, 0f, x)
+        }
+        return floatArrayOf(r + m, g + m, b + m)
+    }
+
+    private fun hue(r: Float, g: Float, b: Float, max: Float, min: Float): Float {
+        val d = max - min
+        if (d == 0f) return 0f
+        val h = when (max) {
+            r -> 60f * (((g - b) / d) % 6f)
+            g -> 60f * (((b - r) / d) + 2f)
+            else -> 60f * (((r - g) / d) + 4f)
+        }
+        return if (h < 0) h + 360f else h
+    }
+
+    val isDefault: Boolean get() = r == 1f && g == 1f && b == 1f && gamma == 1f && !hasShift
+
+    fun toJson(): String = JSONObject()
+        .put("r", r.toDouble()).put("g", g.toDouble()).put("b", b.toDouble())
+        .put("gamma", gamma.toDouble()).put("temp", temp.toDouble()).put("tint", tint.toDouble())
+        .put("shift", JSONArray().also { a -> hueShift.forEach { a.put(it.toDouble()) } })
+        .toString()
+
+    companion object {
+        val NO_SHIFT: List<Float> = List(12) { 0f }
+        const val MAX_SHIFT_DEG = 30f
+
+        /** Anchor names + hue (degrees), every 30°. */
+        val ANCHORS = listOf(
+            "Red", "Orange", "Yellow", "Lime", "Green", "Spring",
+            "Cyan", "Sky", "Blue", "Violet", "Magenta", "Rose",
+        )
+
+        fun fromJson(s: String?): Calibration = if (s == null) Calibration() else runCatching {
+            val o = JSONObject(s)
+            val arr = o.optJSONArray("shift")
+            val fix = if (arr != null && arr.length() == 12) List(12) { arr.getDouble(it).toFloat() } else NO_SHIFT
+            Calibration(
+                o.optDouble("r", 1.0).toFloat(), o.optDouble("g", 1.0).toFloat(),
+                o.optDouble("b", 1.0).toFloat(), o.optDouble("gamma", 1.0).toFloat(),
+                o.optDouble("temp", 0.0).toFloat(), o.optDouble("tint", 0.0).toFloat(),
+                fix,
+            )
+        }.getOrDefault(Calibration())
+
+        /**
+         * Channel gains from two friendly controls.
+         * @param temp -1 = cooler (less red) … +1 = warmer (less blue)
+         * @param tint -1 = less pink (less red+blue) … +1 = less green
+         */
+        fun gainsFor(temp: Float, tint: Float): Triple<Float, Float, Float> {
+            var r = 1f
+            var g = 1f
+            var b = 1f
+            if (temp > 0) { b -= temp * 0.75f; g -= temp * 0.25f } else { r -= -temp * 0.6f; g -= -temp * 0.15f }
+            if (tint > 0) g -= tint * 0.8f else { r -= -tint * 0.55f; b -= -tint * 0.55f }
+            r = r.coerceIn(0.08f, 1f); g = g.coerceIn(0.08f, 1f); b = b.coerceIn(0.08f, 1f)
+            val m = maxOf(r, g, b)
+            return Triple(r / m, g / m, b / m)
+        }
+    }
+}

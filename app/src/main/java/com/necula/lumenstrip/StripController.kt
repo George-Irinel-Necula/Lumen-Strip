@@ -1,0 +1,286 @@
+package com.necula.lumenstrip
+
+import android.content.SharedPreferences
+import android.os.SystemClock
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.necula.lumenstrip.automation.Mode
+import com.necula.lumenstrip.ble.LedProtocol
+import com.necula.lumenstrip.ble.ProtocolVariant
+import com.necula.lumenstrip.effects.CustomEffect
+import com.necula.lumenstrip.effects.EffectEngine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/**
+ * State + effect engine for one "target". In linked mode there's a single group target
+ * that sends to every connected strip; in separate mode each strip has its own.
+ *
+ * @param destinations addresses this target currently sends to
+ */
+class StripController(
+    val id: String,
+    private val hub: LedController,
+    private val prefs: SharedPreferences,
+    private val scope: CoroutineScope,
+    private val destinations: () -> List<String>,
+    defaultColor: Int,
+    defaultBrightness: Int,
+) {
+    private val keyColor = if (id == GROUP) "color" else "s_${id}_color"
+    private val keyBrightness = if (id == GROUP) "brightness" else "s_${id}_brightness"
+
+    var power by mutableStateOf(true)
+        private set
+    var color by mutableIntStateOf(prefs.getInt(keyColor, defaultColor))
+        private set
+    var brightness by mutableIntStateOf(prefs.getInt(keyBrightness, defaultBrightness))
+        private set
+    var activeHw by mutableStateOf<Int?>(null)
+        private set
+
+    /** What should be playing (restored after reconnect / coming home). */
+    var currentMode: Mode = Mode.Solid(color)
+    private var modeBeforeOff: Mode = Mode.Solid(color)
+
+    val engine = EffectEngine(scope) { rgb ->
+        latestColor(rgb)
+    }
+
+    // -------------------------------------------------------------- sending
+
+    private inline fun cmd(build: (ProtocolVariant) -> ByteArray) {
+        for (a in destinations()) hub.ble.send(a, build(hub.variantFor(a)))
+    }
+
+    private inline fun latest(key: String, build: (ProtocolVariant) -> ByteArray) {
+        for (a in destinations()) hub.ble.sendLatest(a, key, build(hub.variantFor(a)))
+    }
+
+    private fun latestColor(rgb: Int) {
+        for (a in destinations()) hub.ble.sendLatest(a, KEY_COLOR, hub.colorBytes(a, rgb))
+    }
+
+    private fun clearLatest(key: String) {
+        for (a in destinations()) hub.ble.clearLatest(a, key)
+    }
+
+    // ---------------------------------------------------------------- modes
+
+    fun applyMode(mode: Mode, force: Boolean = false) {
+        when (mode) {
+            Mode.Off -> setPowerState(false)
+            is Mode.Solid -> pickColor(mode.rgb)
+            is Mode.Preset -> if (force || activeHw != mode.code) playHw(mode.code) else ensureOn()
+            is Mode.Custom -> {
+                val e = hub.effects.value.firstOrNull { it.id == mode.effectId }
+                when {
+                    e == null -> setPowerState(false)
+                    engine.runningId.value == e.id -> { ensureOn(); engine.resend() }
+                    else -> playCustom(e)
+                }
+            }
+        }
+        currentMode = mode
+    }
+
+    /** Re-send everything (after a strip connects). */
+    fun sync() {
+        if (currentMode != Mode.Off) forceOn()
+        latest(KEY_BRIGHTNESS) { v -> LedProtocol.brightness(brightness, v) }
+        applyMode(currentMode, force = true)
+    }
+
+    /** Lights off because you left; [currentMode] is kept for later. */
+    fun goAwayOff() {
+        val keep = currentMode
+        engine.stop()
+        clearLatest(KEY_COLOR)
+        cmd { v -> LedProtocol.power(false, v) }
+        currentMode = keep
+    }
+
+    fun restore() {
+        if (currentMode != Mode.Off) {
+            forceOn()
+            applyMode(currentMode, force = true)
+        }
+    }
+
+    /** Planned mode while away: remember it, apply it when we're back. */
+    fun planMode(mode: Mode) {
+        currentMode = mode
+        if (mode != Mode.Off) modeBeforeOff = mode
+    }
+
+    // -------------------------------------------------------------- control
+
+    /** Turn on only if we think it's off (sending it on every color change floods the controller). */
+    private fun ensureOn() {
+        if (!power) forceOn()
+    }
+
+    private fun forceOn() {
+        power = true
+        cmd { v -> LedProtocol.power(true, v) }
+    }
+
+    fun setPowerState(on: Boolean) {
+        if (!on) {
+            if (currentMode != Mode.Off) modeBeforeOff = currentMode
+            power = false
+            engine.stop()
+            clearLatest(KEY_COLOR)
+            cmd { v -> LedProtocol.power(false, v) }
+            currentMode = Mode.Off
+        } else {
+            power = true
+            cmd { v -> LedProtocol.power(true, v) }
+            applyMode(modeBeforeOff, force = true)
+        }
+    }
+
+    fun pickColor(rgb: Int) {
+        engine.stop()
+        activeHw = null
+        color = rgb and 0xFFFFFF
+        ensureOn()
+        latestColor(color)
+        currentMode = Mode.Solid(color)
+    }
+
+    /** Used by Bluetooth-off: just remember the color, sending is done by the hub. */
+    fun markColor(rgb: Int) {
+        engine.stop()
+        activeHw = null
+        power = true
+        color = rgb and 0xFFFFFF
+    }
+
+    // ------------------------------------------- live dragging (throttled)
+
+    private var lastColorSend = 0L
+    private var colorJob: Job? = null
+    private var lastBrightSend = 0L
+    private var brightJob: Job? = null
+
+    /**
+     * Called continuously while dragging the wheel: the UI updates instantly, but the strip
+     * gets at most one update every [LIVE_THROTTLE_MS] (the newest color wins).
+     */
+    fun pickColorLive(rgb: Int) {
+        if (engine.runningId.value != null) engine.stop()
+        activeHw = null
+        color = rgb and 0xFFFFFF
+        currentMode = Mode.Solid(color)
+        ensureOn()
+        val wait = LIVE_THROTTLE_MS - (SystemClock.uptimeMillis() - lastColorSend)
+        if (wait <= 0) {
+            lastColorSend = SystemClock.uptimeMillis()
+            latestColor(color)
+        } else if (colorJob?.isActive != true) {
+            colorJob = scope.launch {
+                delay(wait)
+                lastColorSend = SystemClock.uptimeMillis()
+                latestColor(color)
+            }
+        }
+    }
+
+    /** Finger lifted: send the final color right away and save it. */
+    fun commitColor() {
+        colorJob?.cancel()
+        lastColorSend = SystemClock.uptimeMillis()
+        latestColor(color)
+        prefs.edit().putInt(keyColor, color).apply()
+    }
+
+    fun setBrightnessLevel(v: Int) {
+        brightness = v.coerceIn(0, 100)
+        val wait = LIVE_THROTTLE_MS - (SystemClock.uptimeMillis() - lastBrightSend)
+        if (wait <= 0) {
+            lastBrightSend = SystemClock.uptimeMillis()
+            latest(KEY_BRIGHTNESS) { pv -> LedProtocol.brightness(brightness, pv) }
+        } else if (brightJob?.isActive != true) {
+            brightJob = scope.launch {
+                delay(wait)
+                lastBrightSend = SystemClock.uptimeMillis()
+                latest(KEY_BRIGHTNESS) { pv -> LedProtocol.brightness(brightness, pv) }
+            }
+        }
+    }
+
+    fun commitBrightness() {
+        brightJob?.cancel()
+        lastBrightSend = SystemClock.uptimeMillis()
+        latest(KEY_BRIGHTNESS) { pv -> LedProtocol.brightness(brightness, pv) }
+        prefs.edit().putInt(keyBrightness, brightness).apply()
+    }
+
+    fun playHw(code: Int) {
+        engine.stop()
+        clearLatest(KEY_COLOR)
+        ensureOn()
+        activeHw = code
+        startPresetTogether(code)
+        currentMode = Mode.Preset(code)
+    }
+
+    /**
+     * Write the preset to every strip back-to-back right now (skipping the queues), so
+     * their animations start within a few milliseconds of each other.
+     */
+    private fun startPresetTogether(code: Int) {
+        val dests = destinations()
+        val failed = dests.filterNot { a -> hub.ble.sendNow(a, LedProtocol.effect(code, hub.variantFor(a))) }
+        failed.forEach { a -> hub.ble.send(a, LedProtocol.effect(code, hub.variantFor(a))) }
+        cmd { v -> LedProtocol.speed(hub.hwSpeed, v) }
+    }
+
+    /** Restart the current preset on all strips at once (they drift apart over time). */
+    fun resyncPreset() {
+        val code = activeHw ?: return
+        startPresetTogether(code)
+    }
+
+    fun sendHwSpeed() {
+        latest(KEY_SPEED) { v -> LedProtocol.speed(hub.hwSpeed, v) }
+    }
+
+    fun toggleCustom(e: CustomEffect) {
+        if (engine.runningId.value == e.id) stopEffect() else playCustom(e)
+    }
+
+    fun playCustom(e: CustomEffect) {
+        activeHw = null
+        ensureOn()
+        engine.fps = hub.fps
+        engine.play(e)
+        currentMode = Mode.Custom(e.id)
+    }
+
+    fun stopEffect() {
+        engine.stop()
+        clearLatest(KEY_COLOR)
+        latestColor(color)
+        currentMode = Mode.Solid(color)
+    }
+
+    /** Stop anything running without sending (used when switching linked/separate). */
+    fun halt() {
+        engine.stop()
+    }
+
+    companion object {
+        const val GROUP = "group"
+        const val KEY_COLOR = "color"
+        const val KEY_BRIGHTNESS = "brightness"
+        const val KEY_SPEED = "speed"
+        /** strip updates while dragging: 4 per second */
+        const val LIVE_THROTTLE_MS = 250L
+    }
+}

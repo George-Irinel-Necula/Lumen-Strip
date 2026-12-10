@@ -1,0 +1,552 @@
+package com.necula.lumenstrip
+
+import android.app.Application
+import android.bluetooth.BluetoothAdapter
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import com.necula.lumenstrip.automation.Calibration
+import com.necula.lumenstrip.automation.ScheduleSlot
+import com.necula.lumenstrip.automation.ScheduleStore
+import com.necula.lumenstrip.automation.activeSlot
+import com.necula.lumenstrip.automation.nowMinutes
+import com.necula.lumenstrip.ble.BleLedManager
+import com.necula.lumenstrip.ble.ColorOrder
+import com.necula.lumenstrip.ble.LedProtocol
+import com.necula.lumenstrip.ble.ProtocolVariant
+import com.necula.lumenstrip.effects.CustomEffect
+import com.necula.lumenstrip.effects.EffectEngine
+import com.necula.lumenstrip.effects.EffectStore
+import com.necula.lumenstrip.service.LumenService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+/**
+ * Lives for the whole app process (not tied to a screen), so the schedule, presence
+ * detection and custom effects keep running while the background service is on.
+ *
+ * Linked mode: one [StripController] (the group) drives every connected strip from a
+ * single effect timer, so they stay perfectly in sync.
+ * Separate mode: every strip has its own [StripController]; the UI controls [focused].
+ */
+class LedController(private val app: Application, private val scope: CoroutineScope) {
+
+    private val prefs = app.getSharedPreferences("lumen", Context.MODE_PRIVATE)
+    private val store = EffectStore(app)
+    private val scheduleStore = ScheduleStore(app)
+
+    val ble = BleLedManager(app, scope)
+
+    // ------------------------------------------------------------ settings
+    var colorOrder by mutableStateOf(
+        runCatching { ColorOrder.valueOf(prefs.getString("order", null)!!) }.getOrDefault(ColorOrder.RGB)
+    )
+        private set
+    var hwSpeed by mutableIntStateOf(prefs.getInt("hw_speed", 50))
+        private set
+    /** "wheel" or "sliders" – which color picker the Color tab shows */
+    var pickerSliders by mutableStateOf(prefs.getBoolean("picker_sliders", false))
+        private set
+
+    fun choosePickerSliders(on: Boolean) {
+        pickerSliders = on
+        prefs.edit().putBoolean("picker_sliders", on).apply()
+    }
+    var fps by mutableIntStateOf(prefs.getInt("fps", 15).coerceIn(5, MAX_FPS))
+        private set
+
+    private val _effects = MutableStateFlow(store.load())
+    val effects: StateFlow<List<CustomEffect>> = _effects.asStateFlow()
+
+    val favorites = mutableStateListOf<Int>().apply {
+        prefs.getString("favorites", "")!!.split(",").filter { it.isNotBlank() }
+            .mapNotNull { it.toIntOrNull() }.forEach { add(it) }
+    }
+
+    // --------------------------------------------------------------- strips
+
+    /** true = all strips do the same thing; false = control each one on its own */
+    var linked by mutableStateOf(prefs.getBoolean("linked", true))
+        private set
+    var selectedAddress by mutableStateOf(prefs.getString("selected", null))
+        private set
+
+    private val group = StripController(
+        StripController.GROUP, this, prefs, scope,
+        destinations = { ble.connectedAddresses() },
+        defaultColor = 0xFF2D78, defaultBrightness = 100,
+    )
+    private val strips = mutableStateMapOf<String, StripController>()
+
+    private fun stripFor(address: String): StripController = strips.getOrPut(address) {
+        StripController(
+            address, this, prefs, scope,
+            destinations = { if (ble.connectedAddresses().contains(address)) listOf(address) else emptyList() },
+            defaultColor = group.color, defaultBrightness = group.brightness,
+        ).also { watchEngine(it) }
+    }
+
+    /** Use the fast Bluetooth mode only while something is streaming frames. */
+    private fun watchEngine(t: StripController) {
+        scope.launch { t.engine.runningId.collect { updateFastMode() } }
+    }
+
+    private fun updateFastMode() {
+        val streaming = (strips.values + group).any { it.engine.runningId.value != null }
+        ble.setFastMode(streaming)
+    }
+
+    /** Restart the current built-in preset on every strip at the same moment. */
+    fun resyncPresets() = focused.resyncPreset()
+
+    /** The target the UI is showing and controlling right now. */
+    val focused: StripController
+        get() {
+            if (linked) return group
+            val saved = ble.saved.value
+            val addr = selectedAddress?.takeIf { a -> saved.any { it.address == a } } ?: saved.firstOrNull()?.address
+            return addr?.let { stripFor(it) } ?: group
+        }
+
+    /** Every target that should follow the schedule / presence. */
+    private fun activeTargets(): List<StripController> =
+        if (linked) listOf(group) else ble.saved.value.map { stripFor(it.address) }
+
+    // ---------------------------------------------------- UI-facing (focused)
+    val power: Boolean get() = focused.power
+    val color: Int get() = focused.color
+    val brightness: Int get() = focused.brightness
+    val activeHw: Int? get() = focused.activeHw
+    val engine: EffectEngine get() = focused.engine
+
+    fun setPowerState(on: Boolean) = focused.setPowerState(on)
+    fun pickColor(rgb: Int) = focused.pickColor(rgb)
+    fun pickColorLive(rgb: Int) = focused.pickColorLive(rgb)
+    fun commitColor() = focused.commitColor()
+    fun setBrightnessLevel(v: Int) = focused.setBrightnessLevel(v)
+    fun commitBrightness() = focused.commitBrightness()
+    fun playHw(code: Int) = focused.playHw(code)
+    fun toggleCustom(e: CustomEffect) = focused.toggleCustom(e)
+    fun playCustom(e: CustomEffect) = focused.playCustom(e)
+    fun stopEffect() = focused.stopEffect()
+
+    fun setHwSpeedLevel(v: Int) {
+        hwSpeed = v.coerceIn(0, 100)
+        focused.sendHwSpeed()
+    }
+
+    fun commitHwSpeed() {
+        prefs.edit().putInt("hw_speed", hwSpeed).apply()
+    }
+
+    fun selectStrip(address: String) {
+        selectedAddress = address
+        prefs.edit().putString("selected", address).apply()
+    }
+
+    fun setLinkedMode(on: Boolean) {
+        if (on == linked) return
+        // stop the targets we're leaving so two timers never fight over the same strip
+        activeTargets().forEach { it.halt() }
+        linked = on
+        prefs.edit().putBoolean("linked", on).apply()
+        activeTargets().forEach { it.sync() }
+    }
+
+    // ------------------------------------------------------- protocol per strip
+
+    /** bumped when a strip's protocol changes so the UI refreshes */
+    private var variantRev by mutableIntStateOf(0)
+
+    fun variantFor(address: String): ProtocolVariant {
+        @Suppress("UNUSED_VARIABLE") val rev = variantRev
+        prefs.getString("variant_$address", null)?.let { v ->
+            runCatching { ProtocolVariant.valueOf(v) }.getOrNull()?.let { return it }
+        }
+        return ProtocolVariant.forName(ble.savedDevice(address)?.btName)
+    }
+
+    fun setVariantFor(address: String, v: ProtocolVariant) {
+        prefs.edit().putString("variant_$address", v.name).apply()
+        variantRev++
+        LedProtocol.handshake(v)?.let { ble.send(address, it) }
+        targetFor(address).sync()
+    }
+
+    // --------------------------------------------------- calibration per strip
+
+    private val calCache = HashMap<String, Calibration>()
+    private val orderCache = HashMap<String, ColorOrder>()
+    /** bumped when calibration changes so the UI refreshes */
+    var calRev by mutableIntStateOf(0)
+        private set
+
+    /** The strip whose calibration [address] uses (itself, or the strip it's linked to). */
+    fun calibrationOwner(address: String): String {
+        @Suppress("UNUSED_VARIABLE") val rev = calRev
+        var a = address
+        repeat(4) { // follow links, guarding against loops
+            val next = prefs.getString("cal_link_$a", null) ?: return a
+            if (next == address || ble.savedDevice(next) == null) return a
+            a = next
+        }
+        return a
+    }
+
+    /** Which strip [address] is linked to, or null if it has its own calibration. */
+    fun calibrationLink(address: String): String? {
+        @Suppress("UNUSED_VARIABLE") val rev = calRev
+        return prefs.getString("cal_link_$address", null)?.takeIf { ble.savedDevice(it) != null && it != address }
+    }
+
+    fun setCalibrationLink(address: String, source: String?) {
+        if (source == null || source == address || calibrationOwner(source) == address) {
+            prefs.edit().remove("cal_link_$address").apply()
+        } else {
+            prefs.edit().putString("cal_link_$address", source).apply()
+        }
+        calCache.clear()
+        calRev++
+        targetFor(address).sync()
+    }
+
+    fun calibrationFor(address: String): Calibration {
+        val owner = calibrationOwner(address)
+        return calCache.getOrPut(owner) { Calibration.fromJson(prefs.getString("cal_$owner", null)) }
+    }
+
+    fun colorOrderFor(address: String): ColorOrder = orderCache.getOrPut(address) {
+        prefs.getString("order_$address", null)?.let { runCatching { ColorOrder.valueOf(it) }.getOrNull() } ?: colorOrder
+    }
+
+    /** Final bytes for a color on one strip: calibration + wiring order + protocol. */
+    fun colorBytes(address: String, rgb: Int): ByteArray =
+        LedProtocol.color(calibrationFor(address).apply(rgb), variantFor(address), colorOrderFor(address))
+
+    /** Wiring order stays per strip; the tint goes to the owner, so linked strips share it. */
+    fun saveCalibration(address: String, order: ColorOrder, cal: Calibration) {
+        val owner = calibrationOwner(address)
+        calCache.clear()
+        orderCache[address] = order
+        prefs.edit().putString("cal_$owner", cal.toJson()).putString("order_$address", order.name).apply()
+        calRev++
+        // strips sharing this calibration pick it up right away
+        ble.saved.value.filter { calibrationOwner(it.address) == owner && it.address != address }
+            .forEach { targetFor(it.address).sync() }
+    }
+
+    /** Linked strip: just unlink. Own calibration: clear it. */
+    fun resetCalibration(address: String) {
+        calCache.clear()
+        orderCache.remove(address)
+        if (calibrationLink(address) != null) {
+            prefs.edit().remove("cal_link_$address").remove("order_$address").apply()
+        } else {
+            prefs.edit().remove("cal_$address").remove("order_$address").apply()
+        }
+        calRev++
+    }
+
+    /** Pause whatever drives this strip and light it up full brightness for testing. */
+    fun beginCalibration(address: String) {
+        targetFor(address).halt()
+        ble.clearLatest(address, StripController.KEY_COLOR)
+        val v = variantFor(address)
+        ble.send(address, LedProtocol.power(true, v))
+        ble.send(address, LedProtocol.brightness(100, v))
+    }
+
+    /** Show a test color on one strip with an explicit order/calibration (null = raw). */
+    fun previewOn(address: String, rgb: Int, order: ColorOrder, cal: Calibration?) {
+        val out = cal?.apply(rgb) ?: rgb
+        ble.sendLatest(address, StripController.KEY_COLOR, LedProtocol.color(out, variantFor(address), order))
+    }
+
+    fun endCalibration(address: String) {
+        targetFor(address).sync()
+    }
+
+    private fun targetFor(address: String): StripController = if (linked) group else stripFor(address)
+
+    fun changeColorOrder(o: ColorOrder) {
+        colorOrder = o
+        prefs.edit().putString("order", o.name).apply()
+        activeTargets().forEach { if (it.engine.runningId.value == null && it.activeHw == null && it.power) it.pickColor(it.color) }
+    }
+
+    // ------------------------------------------------------------ automation
+    var backgroundEnabled by mutableStateOf(prefs.getBoolean("bg", false))
+        private set
+    var scheduleEnabled by mutableStateOf(prefs.getBoolean("sched_on", false))
+        private set
+    private val _slots = MutableStateFlow(
+        scheduleStore.load(_effects.value.firstOrNull { it.name == "Ocean" }?.id ?: _effects.value.firstOrNull()?.id)
+    )
+    val slots: StateFlow<List<ScheduleSlot>> = _slots.asStateFlow()
+    private var lastSlotId: String? = null
+
+    var presenceEnabled by mutableStateOf(prefs.getBoolean("presence_on", false))
+        private set
+    var presenceThreshold by mutableIntStateOf(prefs.getInt("presence_dbm", -85))
+        private set
+    /** true while the phone is "away" and the lights were switched off because of it */
+    var away by mutableStateOf(false)
+        private set
+    private val rssiSamples = ArrayDeque<Int>()
+
+    var btOffEnabled by mutableStateOf(prefs.getBoolean("btoff_on", false))
+        private set
+    var btOffColor by mutableIntStateOf(prefs.getInt("btoff_color", 0xFFB070))
+        private set
+    private var btShuttingDown = false
+    private val reconnectJobs = HashMap<String, Job>()
+
+    private val btReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1)) {
+                BluetoothAdapter.STATE_TURNING_OFF -> onBluetoothTurningOff()
+                BluetoothAdapter.STATE_ON -> onBluetoothOn()
+            }
+        }
+    }
+
+    init {
+        watchEngine(group)
+        ContextCompat.registerReceiver(
+            app, btReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        scope.launch { ble.connectedEvents.collect { onStripConnected(it) } }
+        scope.launch { ble.disconnectedEvents.collect { onStripDisconnected(it) } }
+        scope.launch { ble.rssi.collect { r -> if (r != null) onRssi(r) } }
+        scope.launch {
+            while (true) {
+                tickSchedule()
+                delay(15_000)
+            }
+        }
+        if (backgroundEnabled) startService()
+    }
+
+    // ------------------------------------------------------------ connection
+
+    private fun onStripConnected(address: String) {
+        reconnectJobs.remove(address)?.cancel()
+        LedProtocol.handshake(variantFor(address))?.let { ble.send(address, it) }
+        if (away && !linked) {
+            away = false
+            activeTargets().forEach { it.restore() }
+        } else if (away) {
+            away = false
+            group.restore()
+        } else {
+            targetFor(address).sync()
+        }
+    }
+
+    private fun onStripDisconnected(address: String) {
+        rssiSamples.clear()
+        // every strip dropped before we caught the signal fading out
+        if (presenceEnabled && !away && !btShuttingDown && ble.connectedAddresses().isEmpty()) away = true
+        // reconnecting after an unexpected drop is handled by BleLedManager itself
+    }
+
+    fun autoConnect() {
+        if (backgroundEnabled) startService()
+        if (!ble.connectSaved()) ble.startScan()
+    }
+
+    fun connect(d: BleLedManager.FoundDevice) = ble.connect(d.address, d.name)
+
+    fun forgetStrip(address: String) {
+        reconnectJobs.remove(address)?.cancel()
+        strips.remove(address)?.halt()
+        ble.forget(address)
+    }
+
+    // ---------------------------------------------------------------- misc
+
+    fun addFavorite(rgb: Int) {
+        if (favorites.contains(rgb)) return
+        favorites.add(0, rgb)
+        if (favorites.size > 16) favorites.removeAt(favorites.lastIndex)
+        saveFavorites()
+    }
+
+    fun removeFavorite(rgb: Int) {
+        favorites.remove(rgb)
+        saveFavorites()
+    }
+
+    fun removeFavorites(colors: Collection<Int>) {
+        favorites.removeAll(colors.toSet())
+        saveFavorites()
+    }
+
+    private fun saveFavorites() {
+        prefs.edit().putString("favorites", favorites.joinToString(",")).apply()
+    }
+
+    fun saveEffect(e: CustomEffect) {
+        val list = _effects.value.toMutableList()
+        val idx = list.indexOfFirst { it.id == e.id }
+        if (idx >= 0) list[idx] = e else list.add(0, e)
+        _effects.value = list
+        store.save(list)
+    }
+
+    fun deleteEffect(e: CustomEffect) {
+        (strips.values + group).forEach { if (it.engine.runningId.value == e.id) it.stopEffect() }
+        val list = _effects.value.filterNot { it.id == e.id }
+        _effects.value = list
+        store.save(list)
+    }
+
+    fun setFpsValue(v: Int) {
+        fps = v.coerceIn(5, MAX_FPS)
+        (strips.values + group).forEach { it.engine.fps = fps }
+        prefs.edit().putInt("fps", fps).apply()
+    }
+
+    // --------------------------------------------------------------- schedule
+
+    private fun tickSchedule(force: Boolean = false) {
+        if (!scheduleEnabled) return
+        val slot = activeSlot(_slots.value, nowMinutes()) ?: return
+        if (!force && slot.id == lastSlotId) return
+        lastSlotId = slot.id
+        val mode = slot.toMode()
+        activeTargets().forEach { t ->
+            if (away) t.planMode(mode) else t.applyMode(mode, force = true)
+        }
+    }
+
+    fun setSchedule(on: Boolean) {
+        scheduleEnabled = on
+        prefs.edit().putBoolean("sched_on", on).apply()
+        lastSlotId = null
+        if (on) {
+            setBackground(true)
+            tickSchedule(force = true)
+        }
+    }
+
+    fun saveSlot(slot: ScheduleSlot) {
+        updateSlots(_slots.value.filterNot { it.id == slot.id } + slot)
+    }
+
+    fun deleteSlot(slot: ScheduleSlot) {
+        updateSlots(_slots.value.filterNot { it.id == slot.id })
+    }
+
+    private fun updateSlots(list: List<ScheduleSlot>) {
+        val sorted = list.sortedBy { it.startMin }
+        _slots.value = sorted
+        scheduleStore.save(sorted)
+        lastSlotId = null
+        tickSchedule(force = true)
+    }
+
+    // --------------------------------------------------------------- presence
+
+    private fun onRssi(r: Int) {
+        rssiSamples.addLast(r)
+        while (rssiSamples.size > 3) rssiSamples.removeFirst()
+        if (!presenceEnabled || rssiSamples.size < 3) return
+        val avg = rssiSamples.average()
+        if (!away && avg < presenceThreshold) goAway()
+        else if (away && avg > presenceThreshold + HYSTERESIS_DB) comeBack()
+    }
+
+    private fun goAway() {
+        away = true
+        activeTargets().forEach { if (it.power) it.goAwayOff() }
+    }
+
+    private fun comeBack() {
+        away = false
+        activeTargets().forEach { it.restore() }
+    }
+
+    fun setPresence(on: Boolean) {
+        presenceEnabled = on
+        prefs.edit().putBoolean("presence_on", on).apply()
+        if (on) setBackground(true) else if (away) comeBack()
+    }
+
+    fun setPresenceDbm(v: Int) {
+        presenceThreshold = v
+        prefs.edit().putInt("presence_dbm", v).apply()
+    }
+
+    // -------------------------------------------------------- bluetooth on/off
+
+    private fun onBluetoothTurningOff() {
+        btShuttingDown = true
+        if (!btOffEnabled) return
+        val addrs = ble.connectedAddresses()
+        if (addrs.isEmpty()) return
+        // Tiny window before the radio dies: stop effects and fire the color right away.
+        activeTargets().forEach { it.markColor(btOffColor) }
+        addrs.forEach { a ->
+            val v = variantFor(a)
+            ble.clearLatest(a, StripController.KEY_COLOR)
+            ble.sendNow(a, LedProtocol.power(true, v))
+            ble.sendNow(a, colorBytes(a, btOffColor))
+        }
+        Thread.sleep(30)
+        addrs.forEach { a -> ble.sendNow(a, colorBytes(a, btOffColor)) }
+    }
+
+    private fun onBluetoothOn() {
+        btShuttingDown = false
+        away = false
+        if (ble.hasPermissions()) ble.connectSaved(background = true)
+    }
+
+    fun setBtOff(on: Boolean) {
+        btOffEnabled = on
+        prefs.edit().putBoolean("btoff_on", on).apply()
+    }
+
+    fun setBtOffColorValue(rgb: Int) {
+        btOffColor = rgb and 0xFFFFFF
+        prefs.edit().putInt("btoff_color", btOffColor).apply()
+    }
+
+    // ------------------------------------------------------------- background
+
+    fun setBackground(on: Boolean) {
+        backgroundEnabled = on
+        prefs.edit().putBoolean("bg", on).apply()
+        if (on) startService() else app.stopService(Intent(app, LumenService::class.java))
+    }
+
+    private fun startService() {
+        if (!ble.hasPermissions()) return
+        try {
+            ContextCompat.startForegroundService(app, Intent(app, LumenService::class.java))
+        } catch (_: Exception) {
+            // Android blocks starting it from the background in some cases; it starts next time the app opens
+        }
+    }
+
+    companion object {
+        private const val HYSTERESIS_DB = 6
+        /** what one Bluetooth link can reliably carry with the 40 ms write gap */
+        const val MAX_FPS = 25
+    }
+}

@@ -1,0 +1,605 @@
+package com.necula.lumenstrip.ui.screens
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.BluetoothDisabled
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.necula.lumenstrip.LedController
+import com.necula.lumenstrip.automation.ScheduleSlot
+import com.necula.lumenstrip.automation.SlotAction
+import com.necula.lumenstrip.automation.formatTime
+import com.necula.lumenstrip.automation.nowMinutes
+import com.necula.lumenstrip.ble.HwEffects
+import com.necula.lumenstrip.effects.CustomEffect
+import com.necula.lumenstrip.ui.components.SectionCard
+import com.necula.lumenstrip.ui.components.stripBrush
+import com.necula.lumenstrip.ui.components.toComposeColor
+import com.necula.lumenstrip.ui.components.toHex
+import com.necula.lumenstrip.ui.theme.Danger
+import com.necula.lumenstrip.ui.theme.Ok
+import com.necula.lumenstrip.ui.theme.Pink
+import com.necula.lumenstrip.ui.theme.Surface1
+import com.necula.lumenstrip.ui.theme.Surface2
+import com.necula.lumenstrip.ui.theme.Surface3
+import com.necula.lumenstrip.ui.theme.TextLo
+import com.necula.lumenstrip.ui.theme.Violet
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
+
+@SuppressLint("BatteryLife")
+@Composable
+fun AutoScreen(vm: LedController) {
+    val context = LocalContext.current
+    val slots by vm.slots.collectAsStateWithLifecycle()
+    val effects by vm.effects.collectAsStateWithLifecycle()
+    val rssi by vm.ble.rssi.collectAsStateWithLifecycle()
+
+    var editingSlot by remember { mutableStateOf<ScheduleSlot?>(null) }
+    var pickBtOffColor by remember { mutableStateOf(false) }
+    var now by remember { mutableIntStateOf(nowMinutes()) }
+    LaunchedEffect(Unit) { while (true) { delay(30_000); now = nowMinutes() } }
+
+    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    fun enableBackground(on: Boolean) {
+        if (on && Build.VERSION.SDK_INT >= 33) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        vm.setBackground(on)
+    }
+
+    val pm = context.getSystemService(PowerManager::class.java)
+    val unrestricted = pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        // ---------------------------------------------------------- background
+        ToggleCard(
+            icon = Icons.Rounded.BatteryChargingFull,
+            title = "Background mode",
+            subtitle = "Keeps effects, the schedule and auto-off running with the app closed",
+            checked = vm.backgroundEnabled,
+            onChecked = { enableBackground(it) },
+        ) {
+            Text(
+                "ColorOS kills background apps, so allow these two:",
+                style = MaterialTheme.typography.bodySmall, color = TextLo,
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        context.startActivity(
+                            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
+                        )
+                    },
+                    enabled = !unrestricted,
+                    modifier = Modifier.weight(1f),
+                ) { Text(if (unrestricted) "Battery ✓" else "Battery") }
+                OutlinedButton(
+                    onClick = {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                        )
+                    },
+                    modifier = Modifier.weight(1f),
+                ) { Text("App settings") }
+            }
+            Text(
+                "In App settings → Battery usage, turn on “Allow background activity”.",
+                style = MaterialTheme.typography.bodySmall, color = TextLo,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+
+        // ------------------------------------------------------------ schedule
+        ToggleCard(
+            icon = Icons.Rounded.Schedule,
+            title = "24h schedule",
+            subtitle = "Each slot runs until the next one starts",
+            checked = vm.scheduleEnabled,
+            onChecked = { vm.setSchedule(it) },
+        ) {
+            Timeline(slots, effects, now)
+            Spacer(Modifier.height(14.dp))
+            val active = if (slots.isEmpty()) null else (slots.lastOrNull { it.startMin <= now } ?: slots.last())
+            slots.forEach { slot ->
+                SlotRow(slot, effects, isNow = slot.id == active?.id) { editingSlot = slot }
+                Spacer(Modifier.height(8.dp))
+            }
+            OutlinedButton(
+                onClick = {
+                    val start = ((now / 30) * 30 + 60) % 1440
+                    editingSlot = ScheduleSlot(startMin = start, action = SlotAction.COLOR, color = vm.color, effectId = effects.firstOrNull()?.id)
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Rounded.Add, null)
+                Spacer(Modifier.width(6.dp))
+                Text("Add time slot")
+            }
+        }
+
+        // ------------------------------------------------------------ presence
+        ToggleCard(
+            icon = Icons.AutoMirrored.Rounded.DirectionsWalk,
+            title = "Off when I leave",
+            subtitle = "Lights turn off when the signal gets weak and come back when you return",
+            checked = vm.presenceEnabled,
+            onChecked = { vm.setPresence(it) },
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(10.dp).clip(CircleShape)
+                        .background(if (vm.away) Danger else Ok)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(if (vm.away) "Away, lights off" else "Home", style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "Signal now: ${rssi?.let { "$it dBm" } ?: "—"}",
+                    style = MaterialTheme.typography.labelLarge, color = TextLo, fontFamily = FontFamily.Monospace,
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Turn off below", style = MaterialTheme.typography.labelMedium, color = TextLo, modifier = Modifier.weight(1f))
+                Text("${vm.presenceThreshold} dBm", style = MaterialTheme.typography.labelLarge, color = Violet)
+            }
+            Slider(
+                value = vm.presenceThreshold.toFloat(),
+                onValueChange = { vm.setPresenceDbm(it.roundToInt()) },
+                valueRange = -100f..-55f,
+                colors = sliderColors(Violet),
+            )
+            Row {
+                Text("Far (front door)", style = MaterialTheme.typography.labelSmall, color = TextLo, modifier = Modifier.weight(1f))
+                Text("Close (other room)", style = MaterialTheme.typography.labelSmall, color = TextLo)
+            }
+            Text(
+                "Tip: stand at your front door, check “Signal now”, and set the slider a few dBm above it.",
+                style = MaterialTheme.typography.bodySmall, color = TextLo,
+                modifier = Modifier.padding(top = 10.dp),
+            )
+        }
+
+        // ------------------------------------------------------- bluetooth off
+        ToggleCard(
+            icon = Icons.Rounded.BluetoothDisabled,
+            title = "Bluetooth-off color",
+            subtitle = "When you turn Bluetooth off, the strip switches to this color",
+            checked = vm.btOffEnabled,
+            onChecked = { vm.setBtOff(it) },
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Surface2)
+                    .clickable { pickBtOffColor = true }
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(36.dp).clip(CircleShape)
+                        .background(vm.btOffColor.toComposeColor())
+                        .border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape)
+                )
+                Spacer(Modifier.width(12.dp))
+                Text(vm.btOffColor.toHex(), fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
+                Text("Change", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+            }
+            Text(
+                "Sent in the moment Bluetooth shuts down. Works most of the time, but Android doesn't guarantee that window.",
+                style = MaterialTheme.typography.bodySmall, color = TextLo,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+
+        // ---------------------------------------------------------------- fps
+        SectionCard("Updates per second", trailing = {
+            Text("${vm.fps}/s", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Speed, null, tint = TextLo)
+                Slider(
+                    value = vm.fps.toFloat(),
+                    onValueChange = { vm.setFpsValue(it.roundToInt()) },
+                    valueRange = 5f..LedController.MAX_FPS.toFloat(),
+                    steps = LedController.MAX_FPS - 6,
+                    modifier = Modifier.weight(1f).padding(start = 8.dp),
+                    colors = sliderColors(MaterialTheme.colorScheme.primary),
+                )
+            }
+            Row {
+                Text("Battery saver", style = MaterialTheme.typography.labelSmall, color = TextLo, modifier = Modifier.weight(1f))
+                Text("Smoothest", style = MaterialTheme.typography.labelSmall, color = TextLo)
+            }
+            Text(
+                "Applies to custom effects. 10–15 looks smooth for most fades.",
+                style = MaterialTheme.typography.bodySmall, color = TextLo,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+
+    editingSlot?.let { slot ->
+        SlotEditorDialog(
+            initial = slot,
+            isNew = slots.none { it.id == slot.id },
+            effects = effects,
+            onDismiss = { editingSlot = null },
+            onSave = { vm.saveSlot(it); editingSlot = null },
+            onDelete = { vm.deleteSlot(slot); editingSlot = null },
+        )
+    }
+    if (pickBtOffColor) {
+        ColorPickerDialog(
+            initial = vm.btOffColor,
+            onDismiss = { pickBtOffColor = false },
+            onPick = { vm.setBtOffColorValue(it); pickBtOffColor = false },
+            onLive = { },
+        )
+    }
+}
+
+@Composable
+private fun sliderColors(active: Color) = SliderDefaults.colors(
+    thumbColor = Color.White,
+    activeTrackColor = active,
+    inactiveTrackColor = Surface3,
+    activeTickColor = Color.Transparent,
+    inactiveTickColor = Color.Transparent,
+)
+
+@Composable
+private fun ToggleCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onChecked: (Boolean) -> Unit,
+    content: @Composable () -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(Surface1)
+            .padding(18.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(42.dp).clip(RoundedCornerShape(14.dp))
+                    .background(if (checked) Violet else Surface2),
+                contentAlignment = Alignment.Center,
+            ) { Icon(icon, null, tint = Color.White) }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = TextLo)
+            }
+            Spacer(Modifier.width(8.dp))
+            Switch(
+                checked = checked,
+                onCheckedChange = onChecked,
+                colors = SwitchDefaults.colors(checkedTrackColor = Violet, checkedThumbColor = Color.White),
+            )
+        }
+        Spacer(Modifier.height(16.dp))
+        content()
+    }
+}
+
+// ------------------------------------------------------------------ timeline
+
+private fun slotBrush(slot: ScheduleSlot, effects: List<CustomEffect>): Brush = when (slot.action) {
+    SlotAction.OFF -> Brush.linearGradient(listOf(Surface3, Surface3))
+    SlotAction.COLOR -> Brush.linearGradient(listOf(slot.color.toComposeColor(), slot.color.toComposeColor()))
+    SlotAction.PRESET -> stripBrush(HwEffects.all.firstOrNull { it.code == slot.presetCode }?.colors ?: listOf(0xFFFFFF))
+    SlotAction.CUSTOM -> stripBrush(effects.firstOrNull { it.id == slot.effectId }?.colors ?: listOf(0x333344))
+}
+
+private fun slotLabel(slot: ScheduleSlot, effects: List<CustomEffect>): String = when (slot.action) {
+    SlotAction.OFF -> "Lights off"
+    SlotAction.COLOR -> "Color ${slot.color.toHex()}"
+    SlotAction.PRESET -> "Preset · " + (HwEffects.all.firstOrNull { it.code == slot.presetCode }?.name ?: "?")
+    SlotAction.CUSTOM -> "Effect · " + (effects.firstOrNull { it.id == slot.effectId }?.name ?: "deleted (off)")
+}
+
+@Composable
+private fun Timeline(slots: List<ScheduleSlot>, effects: List<CustomEffect>, now: Int) {
+    if (slots.isEmpty()) {
+        Text("No slots yet", color = TextLo)
+        return
+    }
+    // segments across 00:00 → 24:00
+    val segments = buildList {
+        if (slots.first().startMin > 0) add(slots.first().startMin to slots.last())
+        slots.forEachIndexed { i, s ->
+            val end = if (i + 1 < slots.size) slots[i + 1].startMin else 1440
+            if (end > s.startMin) add((end - s.startMin) to s)
+        }
+    }
+    Box(Modifier.fillMaxWidth().height(30.dp)) {
+        Row(
+            Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            segments.forEach { (len, slot) ->
+                Box(Modifier.weight(len.toFloat()).fillMaxHeight().background(slotBrush(slot, effects)))
+            }
+        }
+        // "now" marker
+        Row(Modifier.fillMaxSize()) {
+            Spacer(Modifier.weight(now.coerceAtLeast(1).toFloat()))
+            Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(Color.White))
+            Spacer(Modifier.weight((1440 - now).coerceAtLeast(1).toFloat()))
+        }
+    }
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        listOf("00", "06", "12", "18", "24").forEach {
+            Text(it, style = MaterialTheme.typography.labelSmall, color = TextLo)
+        }
+    }
+}
+
+@Composable
+private fun SlotRow(slot: ScheduleSlot, effects: List<CustomEffect>, isNow: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(Surface2)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(formatTime(slot.startMin), style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Monospace)
+        Spacer(Modifier.width(14.dp))
+        Box(Modifier.size(22.dp).clip(CircleShape).background(slotBrush(slot, effects)))
+        Spacer(Modifier.width(10.dp))
+        Text(slotLabel(slot, effects), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1)
+        if (isNow) {
+            Text(
+                "NOW",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
+                modifier = Modifier.clip(RoundedCornerShape(50)).background(Violet).padding(horizontal = 8.dp, vertical = 2.dp),
+            )
+        }
+        Icon(Icons.Rounded.ChevronRight, null, tint = TextLo)
+    }
+}
+
+// ---------------------------------------------------------------- slot editor
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SlotEditorDialog(
+    initial: ScheduleSlot,
+    isNew: Boolean,
+    effects: List<CustomEffect>,
+    onDismiss: () -> Unit,
+    onSave: (ScheduleSlot) -> Unit,
+    onDelete: () -> Unit,
+) {
+    var startMin by remember { mutableIntStateOf(initial.startMin) }
+    var action by remember { mutableStateOf(initial.action) }
+    var color by remember { mutableIntStateOf(initial.color) }
+    var preset by remember { mutableIntStateOf(initial.presetCode) }
+    var effectId by remember { mutableStateOf(initial.effectId ?: effects.firstOrNull()?.id) }
+    var showTime by remember { mutableStateOf(false) }
+    var showColor by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Surface1,
+        title = { Text(if (isNew) "New time slot" else "Edit time slot") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("STARTS AT", style = MaterialTheme.typography.labelSmall, color = TextLo)
+                Text(
+                    formatTime(startMin),
+                    style = MaterialTheme.typography.displaySmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { showTime = true }.padding(4.dp),
+                )
+                Spacer(Modifier.height(14.dp))
+                Text("DO THIS", style = MaterialTheme.typography.labelSmall, color = TextLo)
+                Spacer(Modifier.height(6.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(SlotAction.entries) { a ->
+                        FilterChip(
+                            selected = a == action,
+                            onClick = { action = a },
+                            label = {
+                                Text(
+                                    when (a) {
+                                        SlotAction.OFF -> "Off"
+                                        SlotAction.COLOR -> "Color"
+                                        SlotAction.PRESET -> "Preset"
+                                        SlotAction.CUSTOM -> "Effect"
+                                    }
+                                )
+                            },
+                            shape = RoundedCornerShape(50),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = Violet,
+                                selectedLabelColor = Color.White,
+                                containerColor = Surface2,
+                                labelColor = TextLo,
+                            ),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                when (action) {
+                    SlotAction.OFF -> Text("The strip turns off.", color = TextLo)
+                    SlotAction.COLOR -> Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Surface2)
+                            .clickable { showColor = true }.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(32.dp).clip(CircleShape).background(color.toComposeColor()))
+                        Spacer(Modifier.width(12.dp))
+                        Text(color.toHex(), fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
+                        Text("Change", color = MaterialTheme.colorScheme.primary)
+                    }
+                    SlotAction.PRESET -> ChoiceList(
+                        items = HwEffects.all.map { Triple(it.code.toString(), it.name, it.colors) },
+                        selected = preset.toString(),
+                        onSelect = { preset = it.toInt() },
+                    )
+                    SlotAction.CUSTOM -> if (effects.isEmpty()) {
+                        Text("Make an effect in Studio first.", color = TextLo)
+                    } else ChoiceList(
+                        items = effects.map { Triple(it.id, it.name, it.colors) },
+                        selected = effectId ?: "",
+                        onSelect = { effectId = it },
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onSave(
+                    initial.copy(
+                        startMin = startMin,
+                        action = action,
+                        color = color,
+                        presetCode = preset,
+                        effectId = effectId,
+                    )
+                )
+            }) { Text("Save") }
+        },
+        dismissButton = {
+            Row {
+                if (!isNew) TextButton(onClick = onDelete) { Text("Delete", color = Danger) }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
+    )
+
+    if (showTime) {
+        val state = rememberTimePickerState(initialHour = startMin / 60, initialMinute = startMin % 60, is24Hour = true)
+        AlertDialog(
+            onDismissRequest = { showTime = false },
+            containerColor = Surface1,
+            text = { TimePicker(state = state) },
+            confirmButton = {
+                TextButton(onClick = {
+                    startMin = state.hour * 60 + state.minute
+                    showTime = false
+                }) { Text("OK") }
+            },
+            dismissButton = { TextButton(onClick = { showTime = false }) { Text("Cancel") } },
+        )
+    }
+    if (showColor) {
+        ColorPickerDialog(
+            initial = color,
+            onDismiss = { showColor = false },
+            onPick = { color = it; showColor = false },
+            onLive = { },
+        )
+    }
+}
+
+@Composable
+private fun ChoiceList(items: List<Triple<String, String, List<Int>>>, selected: String, onSelect: (String) -> Unit) {
+    Column(
+        Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        items.forEach { (key, name, cols) ->
+            val sel = key == selected
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (sel) Violet.copy(alpha = 0.25f) else Surface2)
+                    .clickable { onSelect(key) }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(20.dp).clip(CircleShape).background(stripBrush(cols)))
+                Spacer(Modifier.width(10.dp))
+                Text(name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                if (sel) Box(Modifier.size(8.dp).clip(CircleShape).background(Violet))
+            }
+        }
+    }
+}

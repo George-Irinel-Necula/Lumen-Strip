@@ -1,0 +1,481 @@
+package com.necula.lumenstrip.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import com.necula.lumenstrip.LedController
+import com.necula.lumenstrip.automation.Calibration
+import com.necula.lumenstrip.ble.ColorOrder
+import com.necula.lumenstrip.ui.components.toComposeColor
+import com.necula.lumenstrip.ui.theme.Bg
+import com.necula.lumenstrip.ui.theme.SectionLabel
+import com.necula.lumenstrip.ui.theme.Surface1
+import com.necula.lumenstrip.ui.theme.Surface2
+import com.necula.lumenstrip.ui.theme.Surface3
+import com.necula.lumenstrip.ui.theme.TextLo
+import com.necula.lumenstrip.ui.theme.Violet
+
+private enum class Primary(val label: String, val letter: Char, val rgb: Int) {
+    RED("Red", 'R', 0xFF0000), GREEN("Green", 'G', 0x00FF00), BLUE("Blue", 'B', 0x0000FF)
+}
+
+private val TEST_COLORS = listOf(
+    "Orange" to 0xFF8000,
+    "Pink" to 0xFF4FA0,
+    "Purple" to 0x8000FF,
+    "Mint" to 0x40FFA0,
+)
+
+/**
+ * Step-by-step calibration for one strip:
+ * 0 intro → 1/2 wiring order → 3 white balance → 4 color curve → 5 done.
+ */
+@Composable
+fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
+    val name = vm.ble.displayName(address)
+    val start = remember { vm.calibrationFor(address) }
+    var step by remember { mutableIntStateOf(0) }
+    val seen = remember { mutableStateListOf<Primary>() }   // what slot 1 and 2 showed
+    var order by remember { mutableStateOf(vm.colorOrderFor(address)) }
+    var temp by remember { mutableFloatStateOf(start.temp) }
+    var tint by remember { mutableFloatStateOf(start.tint) }
+    val gains = Calibration.gainsFor(temp, tint)
+    val gr = gains.first
+    val gg = gains.second
+    val gb = gains.third
+    var gamma by remember { mutableFloatStateOf(start.gamma) }
+    var testIdx by remember { mutableIntStateOf(0) }
+    val shift = remember { mutableStateListOf<Float>().apply { addAll(start.hueShift) } }
+    var anchor by remember { mutableIntStateOf(9) } // start on Violet
+    var noLight by remember { mutableStateOf(false) }
+
+    fun cal() = Calibration(gr, gg, gb, gamma, temp, tint, shift.toList())
+    fun nudge(dTemp: Float, dTint: Float) {
+        temp = (temp + dTemp).coerceIn(-1f, 1f)
+        tint = (tint + dTint).coerceIn(-1f, 1f)
+    }
+
+    LaunchedEffect(Unit) { vm.beginCalibration(address) }
+
+    // keep the strip showing whatever the current step is testing
+    LaunchedEffect(step, seen.size, gr, gg, gb, gamma, testIdx, order, anchor, shift.toList()) {
+        when (step) {
+            1 -> vm.previewOn(address, 0xFF0000, ColorOrder.RGB, null)   // raw slot 1
+            2 -> vm.previewOn(address, 0x00FF00, ColorOrder.RGB, null)   // raw slot 2
+            3 -> vm.previewOn(address, 0xFFFFFF, order, Calibration(gr, gg, gb, 1f))
+            4 -> vm.previewOn(address, TEST_COLORS[testIdx].second, order, cal())
+            5 -> vm.previewOn(address, anchorColor(anchor), order, cal())
+            else -> Unit
+        }
+    }
+
+    fun close() {
+        vm.endCalibration(address)
+        onClose()
+    }
+    BackHandler {
+        when (step) {
+            0 -> close()
+            1, 2, 3 -> { seen.clear(); step = if (step == 1) 0 else 1 }
+            else -> step--
+        }
+    }
+
+    fun pickSeen(p: Primary) {
+        seen.add(p)
+        if (step == 1) {
+            step = 2
+        } else {
+            val third = Primary.entries.first { it !in seen }
+            val letters = "${seen[0].letter}${seen[1].letter}${third.letter}"
+            order = runCatching { ColorOrder.valueOf(letters) }.getOrDefault(ColorOrder.RGB)
+            step = 3
+        }
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Bg)
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .navigationBarsPadding()
+    ) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { close() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Close") }
+            Column(Modifier.weight(1f)) {
+                Text("Calibrate", style = MaterialTheme.typography.titleLarge)
+                Text(name, style = MaterialTheme.typography.bodySmall, color = TextLo)
+            }
+            if (step in 1..5) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(end = 16.dp)) {
+                    val idx = if (step <= 2) 0 else step - 2
+                    repeat(4) { i ->
+                        Box(Modifier.size(width = if (i == idx) 18.dp else 6.dp, height = 6.dp).clip(CircleShape)
+                            .background(if (i <= idx) Violet else Surface3))
+                    }
+                }
+            }
+        }
+
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp)
+        ) {
+            when (step) {
+                0 -> {
+                    Title("Match the strip to the app")
+                    Body(
+                        "LEDs show colors differently from a phone screen: whites look bluish and oranges turn yellow. " +
+                            "This takes about a minute and fixes that for this strip."
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Tip("Dim the room and look straight at the LEDs, not their reflection on the wall.")
+                    Tip("Set your phone screen to a normal brightness, with eye comfort / night mode off.")
+                    vm.calibrationLink(address)?.let { src ->
+                        Tip("This strip shares its calibration with ${vm.ble.displayName(src)}, so changes apply to both. Wiring is still set per strip.")
+                    }
+                    if (!start.isDefault) {
+                        Spacer(Modifier.height(16.dp))
+                        OutlinedButton(onClick = { step = 5 }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Just fine-tune individual colors")
+                        }
+                        TextButton(onClick = { vm.resetCalibration(address); close() }) {
+                            Text(
+                                if (vm.calibrationLink(address) != null) "Stop sharing, use no calibration on this strip"
+                                else "Reset this strip to no calibration",
+                                color = TextLo,
+                            )
+                        }
+                    }
+                }
+                1, 2 -> {
+                    Title("Step 1 · Wiring")
+                    Body(if (step == 1) "Your strip is now lit in one color. Which one do you see?" else "And now?")
+                    Spacer(Modifier.height(20.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Primary.entries.filter { it !in seen }.forEach { p ->
+                            Column(
+                                Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(Surface1)
+                                    .clickable { pickSeen(p) }
+                                    .padding(vertical = 18.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Box(Modifier.size(56.dp).clip(CircleShape).background(p.rgb.toComposeColor()))
+                                Spacer(Modifier.height(10.dp))
+                                Text(p.label, style = MaterialTheme.typography.titleSmall)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    TextButton(onClick = { noLight = true }) { Text("The strip isn't lighting up", color = TextLo) }
+                    if (noLight) {
+                        Body(
+                            "Close this, open the device menu and switch this strip's type " +
+                                "(ELK-BLEDOM ↔ ELK-BLEDOB / MELK), then try again."
+                        )
+                    }
+                }
+                3 -> {
+                    Title("Step 2 · White")
+                    Body("Look at the strip. What does its white look like? Tap until it looks plain white, then hit Next.")
+                    Spacer(Modifier.height(16.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        NudgeButton("Too blue", Color(0xFF7FA8FF), Modifier.weight(1f)) { nudge(0.12f, 0f) }
+                        NudgeButton("Too yellow", Color(0xFFFFD27F), Modifier.weight(1f)) { nudge(-0.12f, 0f) }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        NudgeButton("Too green", Color(0xFF9DFFB0), Modifier.weight(1f)) { nudge(0f, 0.12f) }
+                        NudgeButton("Too pink", Color(0xFFFFA8E0), Modifier.weight(1f)) { nudge(0f, -0.12f) }
+                    }
+                    Spacer(Modifier.height(20.dp))
+                    Text("FINE-TUNE", style = SectionLabel)
+                    Spacer(Modifier.height(4.dp))
+                    BalanceSlider("Cooler (bluer)", "Warmer (yellower)", Color(0xFF7FA8FF), Color(0xFFFFC266), temp) { temp = it }
+                    BalanceSlider("Greener", "Pinker", Color(0xFF9DFFB0), Color(0xFFFF8FD0), tint) { tint = it }
+                    Text(
+                        "Sending R ${pct(gr)} · G ${pct(gg)} · B ${pct(gb)}",
+                        style = MaterialTheme.typography.labelSmall, color = TextLo, fontFamily = FontFamily.Monospace,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Body(
+                        "Heads up: RGB strips mix white from three tiny LEDs, so it'll never be as clean as a white bulb. " +
+                            "Aim for \"no obvious color\", not perfect."
+                    )
+                    TextButton(onClick = { temp = 0f; tint = 0f }) { Text("Reset", color = TextLo) }
+                }
+                4 -> {
+                    Title("Step 3 · Color curve")
+                    Body("Move the slider until the strip looks like the color here. Check a few test colors.")
+                    Spacer(Modifier.height(16.dp))
+                    Reference(TEST_COLORS[testIdx].second.toComposeColor())
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TEST_COLORS.forEachIndexed { i, (label, rgb) ->
+                            Column(
+                                Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (i == testIdx) Surface2 else Color.Transparent)
+                                    .clickable { testIdx = i }
+                                    .padding(vertical = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Box(
+                                    Modifier.size(28.dp).clip(CircleShape).background(rgb.toComposeColor())
+                                        .border(if (i == testIdx) 2.dp else 0.dp, Color.White, CircleShape)
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(label, style = MaterialTheme.typography.labelSmall, color = TextLo)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(18.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("CURVE", style = SectionLabel, modifier = Modifier.weight(1f))
+                        Text("%.1f".format(gamma), style = MaterialTheme.typography.labelLarge, color = Violet, fontFamily = FontFamily.Monospace)
+                    }
+                    Slider(
+                        value = gamma,
+                        onValueChange = { gamma = it },
+                        valueRange = 1f..3f,
+                        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Violet, inactiveTrackColor = Surface3),
+                    )
+                    Row {
+                        Text("Too dark / too red", style = MaterialTheme.typography.labelSmall, color = TextLo, modifier = Modifier.weight(1f))
+                        Text("Too yellow / washed out", style = MaterialTheme.typography.labelSmall, color = TextLo)
+                    }
+                    Body("Tip: most strips look right somewhere around 2.0–2.4. If one color still won't match, you can fix it on its own in the next step.")
+                }
+                5 -> {
+                    Title("Step 4 · Fine-tune colors")
+                    Body("Pick a color and compare it with the strip. Tap what it leans toward until it matches. Colors in between blend automatically.")
+                    Spacer(Modifier.height(16.dp))
+                    Reference(anchorColor(anchor).toComposeColor())
+                    Spacer(Modifier.height(14.dp))
+                    (0 until 12).chunked(6).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 10.dp)) {
+                            row.forEach { i ->
+                                val adjusted = shift[i] != 0f
+                                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(1f)
+                                            .clip(CircleShape)
+                                            .background(anchorColor(i).toComposeColor())
+                                            .border(if (i == anchor) 3.dp else 0.dp, Color.White, CircleShape)
+                                            .clickable { anchor = i }
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Box(Modifier.size(5.dp).clip(CircleShape).background(if (adjusted) Violet else Color.Transparent))
+                                }
+                            }
+                        }
+                    }
+                    val prev = (anchor + 11) % 12
+                    val next = (anchor + 1) % 12
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(Calibration.ANCHORS[anchor].uppercase(), style = SectionLabel, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { shift[anchor] = 0f }) { Text("Reset color", color = TextLo) }
+                    }
+                    Text("On the strip it looks…", style = MaterialTheme.typography.bodyMedium, color = TextLo)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        // looks too much like the previous color → lean toward the next one
+                        NudgeButton("Too ${Calibration.ANCHORS[prev].lowercase()}", anchorColor(prev).toComposeColor(), Modifier.weight(1f)) {
+                            shift[anchor] = (shift[anchor] + 0.1f).coerceIn(-1f, 1f)
+                        }
+                        NudgeButton("Too ${Calibration.ANCHORS[next].lowercase()}", anchorColor(next).toComposeColor(), Modifier.weight(1f)) {
+                            shift[anchor] = (shift[anchor] - 0.1f).coerceIn(-1f, 1f)
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    LeanSlider(
+                        left = Calibration.ANCHORS[prev], right = Calibration.ANCHORS[next],
+                        leftColor = anchorColor(prev).toComposeColor(), rightColor = anchorColor(next).toComposeColor(),
+                        value = shift[anchor],
+                    ) { shift[anchor] = it }
+                }
+                else -> {
+                    Title("All set")
+                    Body("Colors, fades and the schedule on $name now match the app. Built-in presets are generated by the controller itself, so calibration doesn't change those.")
+                    Spacer(Modifier.height(16.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(0xFF2D78, 0xFF8000, 0xFFFFFF, 0x00B4FF, 0x8000FF).forEach { c ->
+                            Box(
+                                Modifier.weight(1f).aspectRatio(1f).clip(CircleShape).background(c.toComposeColor())
+                                    .clickable { vm.previewOn(address, c, order, cal()) }
+                            )
+                        }
+                    }
+                    Text("Tap a color to check it on the strip.", style = MaterialTheme.typography.bodySmall, color = TextLo,
+                        modifier = Modifier.padding(top = 8.dp))
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "Wiring $order · R ${pct(gr)} · G ${pct(gg)} · B ${pct(gb)} · curve ${"%.1f".format(gamma)} · " +
+                            "${shift.count { it != 0f }} colors tuned",
+                        style = MaterialTheme.typography.labelSmall, color = TextLo, fontFamily = FontFamily.Monospace,
+                    )
+                }
+            }
+        }
+
+        // bottom buttons
+        Row(Modifier.fillMaxWidth().padding(20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            when (step) {
+                0 -> Button(onClick = { seen.clear(); step = 1 }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Violet)) {
+                    Text("Start")
+                }
+                1, 2 -> OutlinedButton(onClick = { seen.clear(); step = 3 }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Skip, keep current wiring ($order)")
+                }
+                3, 4, 5 -> {
+                    OutlinedButton(onClick = { if (step == 3) { seen.clear(); step = 1 } else step-- }, modifier = Modifier.weight(1f)) { Text("Back") }
+                    Button(onClick = { step++ }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Violet)) { Text("Next") }
+                }
+                else -> Button(
+                    onClick = { vm.saveCalibration(address, order, cal()); close() },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Violet),
+                ) { Text("Save calibration") }
+            }
+        }
+    }
+}
+
+private fun pct(v: Float) = "${(v * 100).toInt()}%"
+
+private fun anchorColor(i: Int): Int =
+    android.graphics.Color.HSVToColor(floatArrayOf(i * 30f, 1f, 1f)) and 0xFFFFFF
+
+@Composable
+private fun LeanSlider(left: String, right: String, leftColor: Color, rightColor: Color, value: Float, onChange: (Float) -> Unit) {
+    Column {
+        Slider(
+            value = value,
+            onValueChange = { onChange(if (kotlin.math.abs(it) < 0.04f) 0f else it) },
+            valueRange = -1f..1f,
+            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Surface3, inactiveTrackColor = Surface3),
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(leftColor))
+            Spacer(Modifier.width(6.dp))
+            Text("More ${left.lowercase()}", style = MaterialTheme.typography.labelSmall, color = TextLo, modifier = Modifier.weight(1f))
+            Text("More ${right.lowercase()}", style = MaterialTheme.typography.labelSmall, color = TextLo)
+            Spacer(Modifier.width(6.dp))
+            Box(Modifier.size(8.dp).clip(CircleShape).background(rightColor))
+        }
+    }
+}
+
+@Composable
+private fun Title(t: String) {
+    Text(t, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 8.dp, bottom = 8.dp))
+}
+
+@Composable
+private fun Body(t: String) {
+    Text(t, style = MaterialTheme.typography.bodyLarge, color = TextLo, modifier = Modifier.padding(top = 4.dp))
+}
+
+@Composable
+private fun Tip(t: String) {
+    Row(Modifier.padding(vertical = 4.dp)) {
+        Box(Modifier.padding(top = 8.dp).size(6.dp).clip(CircleShape).background(Violet))
+        Spacer(Modifier.width(10.dp))
+        Text(t, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun Reference(c: Color) {
+    Column {
+        Text("IN THE APP", style = SectionLabel)
+        Spacer(Modifier.height(8.dp))
+        Box(Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(24.dp)).background(c))
+    }
+}
+
+@Composable
+private fun NudgeButton(label: String, dot: Color, modifier: Modifier, onClick: () -> Unit) {
+    Row(
+        modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(Surface1)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(18.dp).clip(CircleShape).background(dot))
+        Spacer(Modifier.width(10.dp))
+        Text(label, style = MaterialTheme.typography.titleSmall)
+    }
+}
+
+@Composable
+private fun BalanceSlider(left: String, right: String, leftColor: Color, rightColor: Color, value: Float, onChange: (Float) -> Unit) {
+    Column {
+        Slider(
+            value = value,
+            onValueChange = onChange,
+            valueRange = -1f..1f,
+            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Surface3, inactiveTrackColor = Surface3),
+        )
+        Row {
+            Text(left, style = MaterialTheme.typography.labelSmall, color = leftColor, modifier = Modifier.weight(1f))
+            Text(right, style = MaterialTheme.typography.labelSmall, color = rightColor)
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+}
