@@ -53,6 +53,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -91,6 +94,9 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
     var step by remember { mutableIntStateOf(0) }
     val seen = remember { mutableStateListOf<Primary>() }   // what slot 1 and 2 showed
     var order by remember { mutableStateOf(vm.colorOrderFor(address)) }
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    var shareMsg by remember { mutableStateOf<String?>(null) }
     var temp by remember { mutableFloatStateOf(start.temp) }
     var tint by remember { mutableFloatStateOf(start.tint) }
     val gains = Calibration.gainsFor(temp, tint)
@@ -294,6 +300,34 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                         OutlinedButton(onClick = { step = 7 }, modifier = Modifier.fillMaxWidth()) {
                             Text("Just set fade timing (tap test)")
                         }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                val ver = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
+                                clipboard.setText(AnnotatedString(Calibration.exportText(start, order.name, vm.ble.displayName(address), ver ?: "?")))
+                                shareMsg = "Copied! Paste it in a message."
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Copy calibration") }
+                        OutlinedButton(
+                            onClick = {
+                                val got = clipboard.getText()?.text?.let { Calibration.importText(it) }
+                                if (got == null) {
+                                    shareMsg = "No calibration found in the clipboard."
+                                } else {
+                                    val o = got.second?.let { n -> runCatching { ColorOrder.valueOf(n) }.getOrNull() } ?: order
+                                    vm.saveCalibration(address, o, got.first)
+                                    shareMsg = null
+                                    close()
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Paste calibration") }
+                    }
+                    shareMsg?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = Violet, modifier = Modifier.padding(top = 6.dp)) }
+                    if (!start.isDefault) {
                         TextButton(onClick = { vm.resetCalibration(address); close() }) {
                             Text(
                                 if (vm.calibrationLink(address) != null) "Stop sharing, use no calibration on this strip"

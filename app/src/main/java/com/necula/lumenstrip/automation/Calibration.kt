@@ -220,6 +220,29 @@ data class Calibration(
             "Cyan", "Sky", "Blue", "Violet", "Magenta", "Rose",
         )
 
+        /** Short, readable copy-paste text (values rounded), including the strip's wiring order. */
+        fun exportText(cal: Calibration, order: String, stripName: String, appVersion: String): String {
+            fun r(x: Double) = Math.round(x * 1000.0) / 1000.0
+            val src = JSONObject(cal.toJson())
+            val out = JSONObject().put("lumen", "calibration").put("app", appVersion).put("strip", stripName).put("order", order)
+            for (k in src.keys()) {
+                when (val v = src.get(k)) {
+                    is JSONArray -> out.put(k, JSONArray().also { a -> for (i in 0 until v.length()) a.put(r(v.getDouble(i))) })
+                    is Number -> out.put(k, r(v.toDouble()))
+                    else -> out.put(k, v)
+                }
+            }
+            return out.toString()
+        }
+
+        /** Parses pasted calibration text (anything around the {...} is ignored). Null if it isn't one. */
+        fun importText(text: String): Pair<Calibration, String?>? = runCatching {
+            val s = text.substring(text.indexOf('{'), text.lastIndexOf('}') + 1)
+            val o = JSONObject(s)
+            if (!o.has("r") || !o.has("twarp")) return null
+            fromJson(s) to o.optString("order").takeIf { it.isNotBlank() }
+        }.getOrNull()
+
         fun fromJson(s: String?): Calibration = if (s == null) Calibration() else runCatching {
             val o = JSONObject(s)
             val arr = o.optJSONArray("shift")
