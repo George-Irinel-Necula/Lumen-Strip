@@ -114,9 +114,14 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
     val warp = remember { mutableStateListOf<Float>().apply { addAll(start.timeWarp) } }
     var tapPhase by remember { mutableIntStateOf(0) } // 0 = preview, 1 = countdown, 2 = tapping, 3 = done
     var countdown by remember { mutableIntStateOf(3) }
-    val taps = remember { mutableStateListOf<Long>() }
-    var runStart by remember { mutableLongStateOf(0L) }
+    /** hue (raw, degrees) where you saw each color, already corrected for reaction time */
+    val taps = remember { mutableStateListOf<Float>() }
+    var runStart by remember { mutableLongStateOf(0L) } // when the current stretch started
+    var baseHue by remember { mutableFloatStateOf(0f) } // hue the current stretch started from
+    var currentHue by remember { mutableFloatStateOf(0f) }
     var tapLoopSec by remember { mutableFloatStateOf(26f) }
+    var tapMult by remember { mutableIntStateOf(1) } // slow-motion multiplier
+    var retrySlow by remember { mutableFloatStateOf(1f) } // 2× extra slow right after an undo
     var tapResult by remember { mutableStateOf<String?>(null) }
     var focusSec by remember { mutableFloatStateOf(1f) } // around-color test: seconds per transition
 
@@ -163,21 +168,26 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                     delay(1000L)
                 }
                 taps.clear()
+                baseHue = 0f
+                currentHue = 0f
+                retrySlow = 1f
                 runStart = SystemClock.uptimeMillis()
                 tapPhase = 2
             }
             2 -> {
-                val loopMs = tapLoopNow * 1000f
                 while (true) {
-                    val el = SystemClock.uptimeMillis() - runStart
-                    if (el > loopMs + 800f || taps.size >= 11) break
-                    vm.sendLedColor(address, vm.tapTestColor(calNow, 360f * el / loopMs), orderNow)
+                    val loopMs = tapLoopNow * tapMult * retrySlow * 1000f
+                    // plays forward from baseHue; Undo rewinds baseHue to your previous tap
+                    val hue = baseHue + 360f * (SystemClock.uptimeMillis() - runStart) / loopMs
+                    if (hue > 375f || taps.size >= 11) break
+                    currentHue = hue
+                    vm.sendLedColor(address, vm.tapTestColor(calNow, hue), orderNow)
                     delay(30L)
                 }
                 if (taps.size >= 11) {
-                    // where (in raw hue) each color appeared to you, minus a typical reaction time
+                    // where (in raw hue) each color appeared to you
                     val xs = FloatArray(12)
-                    for (k in 1..11) xs[k] = 360f * ((taps[k - 1] - runStart - REACTION_MS).toFloat() / loopMs)
+                    for (k in 1..11) xs[k] = taps[k - 1]
                     for (k in 1..11) xs[k] = xs[k].coerceIn(xs[k - 1] + 3f, 360f - 3f * (12 - k))
                     for (k in 0..11) warp[k] = xs[k]
                     tapResult = "Timing measured. The strip now plays your new timing."
@@ -516,6 +526,12 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                         }
                         2 -> {
                             val k = (taps.size + 1).coerceAtMost(11)
+                            if (retrySlow != 1f) {
+                                Text(
+                                    "Replaying 2× slower. Take your time.",
+                                    style = MaterialTheme.typography.labelLarge, color = Violet, modifier = Modifier.padding(bottom = 6.dp),
+                                )
+                            }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("Tap when the strip looks", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                                 Text("${taps.size} / 11", style = MaterialTheme.typography.labelLarge, color = Violet)
@@ -534,13 +550,36 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                             }
                             Spacer(Modifier.height(16.dp))
                             Button(
-                                onClick = { if (taps.size < 11) taps.add(SystemClock.uptimeMillis()) },
+                                onClick = {
+                                    if (taps.size < 11) {
+                                        // subtract a typical reaction time (in hue degrees at the current speed)
+                                        val loopMs = tapLoopSec * tapMult * retrySlow * 1000f
+                                        val back = 360f * REACTION_MS / loopMs
+                                        val prev = taps.lastOrNull() ?: 0f
+                                        taps.add((currentHue - back).coerceAtLeast(prev + 1f))
+                                        if (retrySlow != 1f) {
+                                            // caught it: back to normal speed, continuing from here
+                                            baseHue = currentHue
+                                            runStart = SystemClock.uptimeMillis()
+                                            retrySlow = 1f
+                                        }
+                                    }
+                                },
                                 modifier = Modifier.fillMaxWidth().height(150.dp),
                                 shape = RoundedCornerShape(28.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = Violet),
                             ) { Text("TAP", style = MaterialTheme.typography.displaySmall) }
                             Row {
-                                TextButton(onClick = { if (taps.isNotEmpty()) taps.removeAt(taps.lastIndex) }) { Text("Undo last tap", color = TextLo) }
+                                TextButton(onClick = {
+                                    if (taps.isNotEmpty()) {
+                                        taps.removeAt(taps.lastIndex)
+                                        // rewind to where you saw the previous color, then replay 2× slower
+                                        baseHue = taps.lastOrNull() ?: 0f
+                                        currentHue = baseHue
+                                        retrySlow = 2f
+                                        runStart = SystemClock.uptimeMillis()
+                                    }
+                                }) { Text("Undo & replay slower", color = TextLo) }
                                 Spacer(Modifier.weight(1f))
                                 TextButton(onClick = { tapPhase = 0 }) { Text("Stop", color = TextLo) }
                             }
@@ -564,6 +603,25 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                                 onValueChange = { tapLoopSec = it },
                                 valueRange = 16f..45f,
                                 colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Violet, inactiveTrackColor = Surface3),
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Slow motion", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                                Row(Modifier.clip(RoundedCornerShape(50)).background(Surface1).padding(3.dp)) {
+                                    (1..4).forEach { m ->
+                                        val sel = m == tapMult
+                                        Box(
+                                            Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .background(if (sel) Violet else Color.Transparent)
+                                                .clickable { tapMult = m }
+                                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                                        ) { Text("×$m", style = MaterialTheme.typography.labelLarge, color = if (sel) Color.White else TextLo) }
+                                    }
+                                }
+                            }
+                            Text(
+                                "One loop takes ${(tapLoopSec * tapMult).roundToInt()} s (about ${"%.1f".format(tapLoopSec * tapMult / 12f)} s per color). After an undo, the replay runs 2× slower.",
+                                style = MaterialTheme.typography.bodySmall, color = TextLo, modifier = Modifier.padding(top = 6.dp, bottom = 10.dp),
                             )
                             Button(
                                 onClick = { tapResult = null; tapPhase = 1 },
