@@ -22,6 +22,22 @@ object Perceptual {
         )
     }
 
+    /**
+     * Point on the HSV cone (saturation × hue angle, plus value). Moving around the wheel at a
+     * constant angle per second is exactly how the controller's own smooth rainbow behaves,
+     * so this is the yardstick for pacing.
+     */
+    fun cone(c: Int): FloatArray {
+        val hsv = FloatArray(3)
+        android.graphics.Color.colorToHSV(c or 0xFF000000.toInt(), hsv)
+        val a = Math.toRadians(hsv[0].toDouble())
+        return floatArrayOf(
+            (hsv[1] * kotlin.math.cos(a)).toFloat(),
+            (hsv[1] * kotlin.math.sin(a)).toFloat(),
+            hsv[2] * 0.6f,
+        )
+    }
+
     /** An LED output color (power levels 0..255 per channel). */
     fun oklabLed(c: Int): FloatArray =
         oklabLinear(((c shr 16) and 0xff) / 255f, ((c shr 8) and 0xff) / 255f, (c and 0xff) / 255f)

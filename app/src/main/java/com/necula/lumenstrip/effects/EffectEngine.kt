@@ -167,7 +167,7 @@ class EffectEngine(
             val wheel = isVivid(a) && isVivid(b)
             val table = Perceptual.paceTable(
                 { u -> if (wheel) hueMix(a, b, u) else lerp(a, b, u) },
-                Perceptual::oklabApp,
+                Perceptual::cone,
             )
             return Perceptual.length(table)
         }
@@ -218,6 +218,18 @@ class EffectEngine(
             val ma = sqrt(maxCh(a))
             val mb = sqrt(maxCh(b))
             val target = (ma + (mb - ma) * t.coerceIn(0f, 1f)).let { it * it }
+            val cur = maxCh(m)
+            if (cur <= 0f) return m
+            val k = target / cur
+            fun ch(shift: Int) = (((m shr shift) and 0xff) * k).roundToInt().coerceIn(0, 255)
+            return (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+        }
+
+        /** Straight blend of LED power levels with the brightness gliding between the two ends. */
+        fun linearLed(a: Int, b: Int, t: Float): Int {
+            val m = lerp(a, b, t)
+            fun maxCh(c: Int) = maxOf((c shr 16) and 0xff, (c shr 8) and 0xff, c and 0xff) / 255f
+            val target = maxCh(a) + (maxCh(b) - maxCh(a)) * t.coerceIn(0f, 1f)
             val cur = maxCh(m)
             if (cur <= 0f) return m
             val k = target / cur

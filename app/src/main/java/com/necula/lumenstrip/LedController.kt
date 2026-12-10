@@ -258,18 +258,19 @@ class LedController(private val app: Application, private val scope: CoroutineSc
         if (t <= 0f || from == to) return colorBytes(address, from)
         if (t >= 1f) return colorBytes(address, to)
         val cal = calibrationFor(address)
+        // calibrate only the two stops, then travel between them on the LED's own colors,
+        // the same way the controller's built-in smooth rainbow does
+        val a = cal.apply(from)
+        val b = cal.apply(to)
         val path: (Float) -> Int = if (wheel) {
-            { u -> cal.apply(EffectEngine.hueMix(from, to, u)) }
+            { u -> EffectEngine.hueMix(a, b, u) }
         } else {
-            val a = cal.apply(from)
-            val b = cal.apply(to)
-            ({ u -> EffectEngine.mixLed(a, b, u) })
+            { u -> EffectEngine.linearLed(a, b, u) }
         }
-        // space the steps by how they actually look on THIS strip (its calibration + LED
-        // brightness differences), so the visible change is steady: no pauses, no rushes
+        // constant speed around the wheel / in brightness, measured on what the strip shows
         val table = synchronized(paceCache) {
             paceCache.getOrPut(PaceKey(cal, from, to, wheel)) {
-                com.necula.lumenstrip.effects.Perceptual.paceTable(path, com.necula.lumenstrip.effects.Perceptual::oklabLed)
+                com.necula.lumenstrip.effects.Perceptual.paceTable(path, com.necula.lumenstrip.effects.Perceptual::cone)
             }
         }
         val u = com.necula.lumenstrip.effects.Perceptual.remap(table, t)
