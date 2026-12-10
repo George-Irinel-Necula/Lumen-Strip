@@ -338,6 +338,13 @@ class BleLedManager(private val context: Context, private val scope: CoroutineSc
     fun sendUrgent(address: String, data: ByteArray, timeoutMs: Long = 300): Boolean =
         links_[address]?.writeUrgent(data, timeoutMs) == true
 
+    /**
+     * Last-chance write while Bluetooth is shutting down: tries every way of writing once
+     * (no waiting for acks) and returns a short report of what Android answered.
+     */
+    fun sendLastChance(address: String, data: ByteArray): String =
+        links_[address]?.writeAllWays(data) ?: "not connected"
+
     // -------------------------------------------------------------------- link
 
     private inner class Link(val address: String) {
@@ -543,6 +550,34 @@ class BleLedManager(private val context: Context, private val scope: CoroutineSc
                 Thread.sleep(15)
             }
             return false
+        }
+
+        @Suppress("DEPRECATION")
+        fun writeAllWays(data: ByteArray): String {
+            val g = gatt ?: return "no gatt"
+            val c = writeChar ?: return "no characteristic"
+            val props = "props=0x" + Integer.toHexString(c.properties)
+            val out = mutableListOf(props)
+            val types = listOf(
+                BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE to "noResp",
+                BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT to "withResp",
+            )
+            for ((type, name) in types) {
+                val r = try {
+                    if (Build.VERSION.SDK_INT >= 33) g.writeCharacteristic(c, data, type).toString()
+                    else { c.writeType = type; c.value = data; g.writeCharacteristic(c).toString() }
+                } catch (e: Exception) { e.javaClass.simpleName }
+                out += "$name=$r"
+                if (r == "0" || r == "true") return out.joinToString(" ")
+            }
+            // the old (pre-Android 13) way, still available
+            val legacy = try {
+                c.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                c.value = data
+                g.writeCharacteristic(c).toString()
+            } catch (e: Exception) { e.javaClass.simpleName }
+            out += "legacy=$legacy"
+            return out.joinToString(" ")
         }
 
         @Suppress("DEPRECATION")

@@ -652,7 +652,16 @@ class LedController(private val app: Application, private val scope: CoroutineSc
         val addrs = ble.connectedAddresses()
         btLog("${addrs.size} strip(s) still connected")
         if (addrs.isEmpty()) return
-        pushBtOffColor(addrs, timeoutMs = 60)
+        // no waiting at all: the window is ~70 ms. Log exactly what Android answers (0 = success).
+        ble.frozen = true
+        activeTargets().forEach { it.markColor(btOffColor) }
+        for (round in 1..3) {
+            addrs.forEach { a ->
+                ble.clearLatest(a, StripController.KEY_COLOR)
+                if (round == 2) btLog("${ble.displayName(a)}: power " + ble.sendLastChance(a, LedProtocol.power(true, variantFor(a))))
+                btLog("${ble.displayName(a)}: color#$round " + ble.sendLastChance(a, colorBytes(a, btOffColor)))
+            }
+        }
     }
 
     /**
