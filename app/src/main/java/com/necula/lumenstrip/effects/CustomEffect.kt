@@ -26,6 +26,12 @@ data class CustomEffect(
     val speed: Float = 1f,
     /** fades: give each step time in proportion to how far apart its colors are (off = equal time per color) */
     val evenPace: Boolean = false,
+    /** Studio filter: [CAT_MINE], [CAT_GENERAL], [CAT_GAMES] or [CAT_ANIME] */
+    val category: String = CAT_MINE,
+    /** game / anime this is inspired by (Studio's series filter), null for none */
+    val series: String? = null,
+    /** when it was added (ms), for sorting */
+    val createdAt: Long = System.currentTimeMillis(),
 ) {
     /** How long color [i] lasts (fade/jump/breathe/strobe step starting at that color). */
     fun lengthOf(i: Int): Int = durations?.getOrNull(i) ?: stepMs
@@ -40,6 +46,9 @@ data class CustomEffect(
         put("speed", speed.toDouble())
         put("evenPaceV2", evenPace)
         put("icon", icon)
+        put("cat", category)
+        series?.let { put("series", it) }
+        put("created", createdAt)
     }
 
     companion object {
@@ -56,8 +65,16 @@ data class CustomEffect(
                 // the old "evenPace" (default on) is ignored: equal time per color is the new default
                 evenPace = o.optBoolean("evenPaceV2", false),
                 icon = o.optString("icon", "auto_awesome"),
+                category = o.optString("cat", "").ifBlank { BUILTIN_TAGS[o.getString("name")]?.first ?: CAT_MINE },
+                series = if (o.has("series")) o.getString("series") else BUILTIN_TAGS[o.getString("name")]?.second,
+                createdAt = o.optLong("created", 0L),
             )
         }
+
+        const val CAT_MINE = "mine"
+        const val CAT_GENERAL = "general"
+        const val CAT_GAMES = "games"
+        const val CAT_ANIME = "anime"
 
         fun blank() = CustomEffect(
             name = "",
@@ -69,7 +86,38 @@ data class CustomEffect(
     }
 }
 
-private const val BUILTIN_VERSION = 4
+private const val BUILTIN_VERSION = 5
+
+/** category + series of built-in effects (also tags ones saved before categories existed) */
+private val BUILTIN_TAGS: Map<String, Pair<String, String?>> = buildMap {
+    listOf("Rainbow Flow", "Ocean", "Sunset", "Aurora", "Candle", "Heartbeat", "Police", "Cyberpunk",
+        "Cyberpunk Neon", "Starry Night", "Vaporwave", "Northern Lights", "Lava Lamp", "Deep Sea", "Sakura",
+        "Synthwave", "Galaxy", "Ice Cave", "Toxic", "Matrix", "Ember Glow", "Christmas",
+    ).forEach { put(it, CustomEffect.CAT_GENERAL to null) }
+    fun g(series: String, vararg names: String) = names.forEach { put(it, CustomEffect.CAT_GAMES to series) }
+    fun a(series: String, vararg names: String) = names.forEach { put(it, CustomEffect.CAT_ANIME to series) }
+    a("JoJo", "Golden Wind", "Mista's Six")
+    a("Edgerunners", "Night City", "Lucy's Moon", "Arasaka")
+    g("Overwatch", "Payload")
+    g("Wuthering Waves", "Tacet Field", "Hiyuki", "Augusta", "Iuno", "Hsin", "Aemeath", "Lucilla", "Changli")
+    g("Elden Ring", "Nightreign")
+    a("Call of the Night", "Nazuna's Night")
+    g("Street Fighter", "Hadoken", "Juri", "Manon", "Mai", "Cammy", "Chun-Li")
+    a("Chainsaw Man", "Chainsaw Devil")
+    a("Frieren", "Frieren")
+    a("Darling in the Franxx", "Zero Two")
+    a("JJK", "Hollow Purple", "Malevolent Shrine", "Black Flash")
+    g("K/DA", "K/DA POP/STARS", "K/DA ALL OUT", "K/DA Firestarter")
+    g("Ghost of Tsushima", "Golden Forest", "Maple Field", "Guiding Wind")
+    g("Stellar Blade", "Eve", "Naytiba", "Ship Garden")
+    g("Dark Souls 3", "Bonfire", "Abyss Watchers", "Soul of Cinder")
+}
+
+/** built-ins get their category/series from [BUILTIN_TAGS] */
+private fun List<CustomEffect>.tagged(created: Long) = map { e ->
+    val t = BUILTIN_TAGS[e.name]
+    e.copy(category = t?.first ?: CustomEffect.CAT_GENERAL, series = t?.second, createdAt = created)
+}
 
 /** 12 evenly spaced wheel colors (red, orange, yellow, lime, green, spring, cyan, sky, blue, violet, magenta, rose) */
 private val WHEEL_12 = List(12) { android.graphics.Color.HSVToColor(floatArrayOf(it * 30f, 1f, 1f)) and 0xFFFFFF }
@@ -81,7 +129,9 @@ class EffectStore(context: Context) {
     fun load(): List<CustomEffect> {
         val raw = prefs.getString("list", null)
         if (raw == null) {
-            val all = defaults() + packV2() + packFandom()
+            val now = System.currentTimeMillis()
+            val all = packFandom2().tagged(now) + packFandom().tagged(now - 1000) +
+                (defaults() + packV2()).tagged(now - 2000)
             save(all)
             prefs.edit().putInt("builtin_version", BUILTIN_VERSION).apply()
             return all
@@ -94,7 +144,7 @@ class EffectStore(context: Context) {
         val ver = prefs.getInt("builtin_version", 1)
         if (ver < 2) {
             val names = list.map { it.name }.toSet()
-            list = list + packV2().filter { it.name !in names }
+            list = list + packV2().tagged(System.currentTimeMillis() - 2000).filter { it.name !in names }
         }
         if (ver < 3) {
             // Rainbow Flow → 12 evenly spaced colors (only if the user never changed its colors)
@@ -106,7 +156,14 @@ class EffectStore(context: Context) {
         }
         if (ver < 4) {
             val names = list.map { it.name }.toSet()
-            list = list + packFandom().filter { it.name !in names }
+            list = packFandom().tagged(System.currentTimeMillis() - 1000).filter { it.name !in names } + list
+        }
+        if (ver < 5) {
+            // effects saved before dates existed: keep their order (top = newest), a bit in the past
+            val now = System.currentTimeMillis()
+            list = list.mapIndexed { i, e -> if (e.createdAt == 0L) e.copy(createdAt = now - 60_000L * (i + 1)) else e }
+            val names = list.map { it.name }.toSet()
+            list = packFandom2().tagged(now).filter { it.name !in names } + list
         }
         if (ver < BUILTIN_VERSION) {
             save(list)
@@ -116,6 +173,67 @@ class EffectStore(context: Context) {
     }
 
     /** Crossfade pack added in 1.15. */
+    /** Second games & anime pack: palettes only (names are just nods). */
+    private fun packFandom2() = listOf(
+        CustomEffect(name = "Hiyuki", colors = listOf(0xE6F2FF, 0x60C8FF, 0xFF1F3A),
+            transition = Transition.FADE, stepMs = 6000, icon = "snow"),
+        CustomEffect(name = "Augusta", colors = listOf(0xFFB000, 0xFF2A10, 0xFF7A00),
+            transition = Transition.FADE, stepMs = 4000, icon = "sunny"),
+        CustomEffect(name = "Iuno", colors = listOf(0xA8C8FF, 0x40FFB0, 0x7A40FF),
+            transition = Transition.FADE, stepMs = 6000, icon = "night"),
+        CustomEffect(name = "Hsin", colors = listOf(0xFFB347, 0x9A3CFF, 0xEAF0FF),
+            transition = Transition.FADE, stepMs = 6000, icon = "night"),
+        CustomEffect(name = "Aemeath", colors = listOf(0xFF5FB0, 0xFFE6B0, 0x8A50FF),
+            transition = Transition.FADE, stepMs = 5000, icon = "star"),
+        CustomEffect(name = "Lucilla", colors = listOf(0x00E0FF, 0xE8FAFF, 0x1050FF),
+            transition = Transition.FADE, stepMs = 6000, icon = "snow"),
+        CustomEffect(name = "Changli", colors = listOf(0xFF1A00, 0xFFA000),
+            transition = Transition.FLICKER, stepMs = 220, icon = "fire"),
+        CustomEffect(name = "Juri", colors = listOf(0x9A00FF, 0xFF2DAA),
+            transition = Transition.BREATHE, stepMs = 3000, icon = "bolt"),
+        CustomEffect(name = "Manon", colors = listOf(0x1A2A9A, 0xFFC040, 0xF0F4FF),
+            transition = Transition.FADE, stepMs = 5000, icon = "star"),
+        CustomEffect(name = "Mai", colors = listOf(0xFF0020, 0xFF6A00),
+            transition = Transition.FLICKER, stepMs = 200, icon = "fire"),
+        CustomEffect(name = "Cammy", colors = listOf(0x00C040, 0xFF0A1A),
+            transition = Transition.FADE, stepMs = 4000, icon = "game"),
+        CustomEffect(name = "Chun-Li", colors = listOf(0x1050FF, 0xFFC040),
+            transition = Transition.FADE, stepMs = 4000, icon = "game"),
+        CustomEffect(name = "Hollow Purple", colors = listOf(0x0050FF, 0xFF0020, 0x9A00FF),
+            transition = Transition.FADE, stepMs = 3000, icon = "bolt",
+            durations = listOf(2500, 2500, 4000)),
+        CustomEffect(name = "Malevolent Shrine", colors = listOf(0xD00010, 0x900018),
+            transition = Transition.BREATHE, stepMs = 3500, icon = "fire"),
+        CustomEffect(name = "Black Flash", colors = listOf(0xFF0010, 0xFF2040),
+            transition = Transition.STROBE, stepMs = 900, icon = "bolt"),
+        CustomEffect(name = "K/DA POP/STARS", colors = listOf(0x8A2BFF, 0xFF3FA4, 0xFFC040),
+            transition = Transition.FADE, stepMs = 3500, icon = "star"),
+        CustomEffect(name = "K/DA ALL OUT", colors = listOf(0xFF4FC0, 0x00E5FF, 0x8A40FF),
+            transition = Transition.FADE, stepMs = 3500, icon = "palette"),
+        CustomEffect(name = "Golden Forest", colors = listOf(0xFFB000, 0xFF8A00, 0xFFD040),
+            transition = Transition.FADE, stepMs = 5000, icon = "spa"),
+        CustomEffect(name = "Maple Field", colors = listOf(0xFF1020, 0xFF4A10),
+            transition = Transition.FADE, stepMs = 5000, icon = "spa"),
+        CustomEffect(name = "Guiding Wind", colors = listOf(0xE0FAFF, 0x80E8FF),
+            transition = Transition.BREATHE, stepMs = 4000, icon = "waves"),
+        CustomEffect(name = "Eve", colors = listOf(0x00D8C8, 0x40E8FF, 0xE8F8FF),
+            transition = Transition.FADE, stepMs = 5000, icon = "star"),
+        CustomEffect(name = "Naytiba", colors = listOf(0xFF0020, 0x8A00FF),
+            transition = Transition.FLICKER, stepMs = 200, icon = "bolt"),
+        CustomEffect(name = "Ship Garden", colors = listOf(0x40E070, 0xFFD890, 0x60C8FF, 0x20C060),
+            transition = Transition.FADE, stepMs = 7000, icon = "spa"),
+        CustomEffect(name = "K/DA Firestarter", colors = listOf(0xFF4A00, 0xFF1A6A, 0xFFB000, 0xFF0030),
+            transition = Transition.FADE, stepMs = 2500, icon = "fire",
+            durations = listOf(2500, 2000, 1500, 2500)),
+        CustomEffect(name = "Bonfire", colors = listOf(0xFF4A00, 0xFF8A10),
+            transition = Transition.FLICKER, stepMs = 180, icon = "fire"),
+        CustomEffect(name = "Abyss Watchers", colors = listOf(0xA00018, 0x1030C0),
+            transition = Transition.FADE, stepMs = 5000, icon = "night"),
+        CustomEffect(name = "Soul of Cinder", colors = listOf(0xFF5A00, 0xFFB040, 0xFFF0D0),
+            transition = Transition.FADE, stepMs = 4000, icon = "fire",
+            durations = listOf(3000, 3000, 700)),
+    )
+
     /** Inspired by games & anime: palettes only (names are just nods). */
     private fun packFandom() = listOf(
         CustomEffect(name = "Golden Wind", colors = listOf(0xFFB000, 0xFF2D9B, 0x00C8B4),
