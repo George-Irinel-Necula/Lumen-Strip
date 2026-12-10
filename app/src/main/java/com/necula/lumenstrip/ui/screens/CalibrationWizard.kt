@@ -179,7 +179,8 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                     val loopMs = tapLoopNow * tapMult * retrySlow * 1000f
                     // plays forward from baseHue; Undo rewinds baseHue to your previous tap
                     val hue = baseHue + 360f * (SystemClock.uptimeMillis() - runStart) / loopMs
-                    if (hue > 375f || taps.size >= 11) break
+                    // after the last tap, keep fading smoothly into red so the preview continues seamlessly
+                    if (hue > 375f || (taps.size >= 11 && hue >= 360f)) break
                     currentHue = hue
                     vm.sendLedColor(address, vm.tapTestColor(calNow, hue), orderNow)
                     delay(30L)
@@ -525,7 +526,8 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                             Body("The strip is red. When the rainbow starts, tap the moment the strip looks like the color shown.")
                         }
                         2 -> {
-                            val k = (taps.size + 1).coerceAtMost(11)
+                            val finishing = taps.size >= 11
+                            val k = if (finishing) 0 else taps.size + 1
                             if (retrySlow != 1f) {
                                 Text(
                                     "Replaying 2× slower. Take your time.",
@@ -533,7 +535,10 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                                 )
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Tap when the strip looks", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                                Text(
+                                    if (finishing) "All tapped! Finishing the loop…" else "Tap when the strip looks",
+                                    style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f),
+                                )
                                 Text("${taps.size} / 11", style = MaterialTheme.typography.labelLarge, color = Violet)
                             }
                             Spacer(Modifier.height(8.dp))
@@ -550,6 +555,7 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                             }
                             Spacer(Modifier.height(16.dp))
                             Button(
+                                enabled = !finishing,
                                 onClick = {
                                     if (taps.size < 11) {
                                         // subtract a typical reaction time (in hue degrees at the current speed)
