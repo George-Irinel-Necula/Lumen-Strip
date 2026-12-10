@@ -90,7 +90,7 @@ data class CustomEffect(
     }
 }
 
-private const val BUILTIN_VERSION = 5
+private const val BUILTIN_VERSION = 6
 
 /** category + series of built-in effects (also tags ones saved before categories existed) */
 private val BUILTIN_TAGS: Map<String, Pair<String, String?>> = buildMap {
@@ -169,6 +169,20 @@ class EffectStore(context: Context) {
             val names = list.map { it.name }.toSet()
             list = packFandom2().tagged(now).filter { it.name !in names } + list
         }
+        if (ver < 6) {
+            // palette fixes for built-ins (only if the user never changed their colors)
+            val fixed = (packFandom() + packFandom2()).associateBy { it.name }
+            val old = mapOf(
+                "K/DA Firestarter" to listOf(0xFF4A00, 0xFF1A6A, 0xFFB000, 0xFF0030),
+                "Hsin" to listOf(0xFFB347, 0x9A3CFF, 0xEAF0FF),
+                "Manon" to listOf(0x1A2A9A, 0xFFC040, 0xF0F4FF),
+                "Frieren" to listOf(0x40FFB0, 0xFFD27F, 0xA080FF),
+            )
+            list = list.map { e ->
+                val f = fixed[e.name]
+                if (f != null && old[e.name] == e.colors) e.copy(colors = f.colors, durations = f.durations) else e
+            }
+        }
         if (ver < BUILTIN_VERSION) {
             save(list)
             prefs.edit().putInt("builtin_version", BUILTIN_VERSION).apply()
@@ -185,7 +199,7 @@ class EffectStore(context: Context) {
             transition = Transition.FADE, stepMs = 4000, icon = "sunny"),
         CustomEffect(name = "Iuno", colors = listOf(0xA8C8FF, 0x40FFB0, 0x7A40FF),
             transition = Transition.FADE, stepMs = 6000, icon = "night"),
-        CustomEffect(name = "Hsin", colors = listOf(0xFFB347, 0x9A3CFF, 0xEAF0FF),
+        CustomEffect(name = "Hsin", colors = listOf(0xEAF0FF, 0xE0102A, 0xFFA030, 0x8A3CFF),
             transition = Transition.FADE, stepMs = 6000, icon = "night"),
         CustomEffect(name = "Aemeath", colors = listOf(0xFF5FB0, 0xFFE6B0, 0x8A50FF),
             transition = Transition.FADE, stepMs = 5000, icon = "star"),
@@ -195,7 +209,7 @@ class EffectStore(context: Context) {
             transition = Transition.FLICKER, stepMs = 220, icon = "fire"),
         CustomEffect(name = "Juri", colors = listOf(0x9A00FF, 0xFF2DAA),
             transition = Transition.BREATHE, stepMs = 3000, icon = "bolt"),
-        CustomEffect(name = "Manon", colors = listOf(0x1A2A9A, 0xFFC040, 0xF0F4FF),
+        CustomEffect(name = "Manon", colors = listOf(0x60C8FF, 0xFF7AB0, 0xFFF0E0, 0xFFC040),
             transition = Transition.FADE, stepMs = 5000, icon = "star"),
         CustomEffect(name = "Mai", colors = listOf(0xFF0020, 0xFF6A00),
             transition = Transition.FLICKER, stepMs = 200, icon = "fire"),
@@ -226,9 +240,9 @@ class EffectStore(context: Context) {
             transition = Transition.FLICKER, stepMs = 200, icon = "bolt"),
         CustomEffect(name = "Ship Garden", colors = listOf(0x40E070, 0xFFD890, 0x60C8FF, 0x20C060),
             transition = Transition.FADE, stepMs = 7000, icon = "spa"),
-        CustomEffect(name = "K/DA Firestarter", colors = listOf(0xFF4A00, 0xFF1A6A, 0xFFB000, 0xFF0030),
+        CustomEffect(name = "K/DA Firestarter", colors = listOf(0x3A00B0, 0xFF0090, 0xFF1A00, 0xFF7A00, 0xFFC800),
             transition = Transition.FADE, stepMs = 2500, icon = "fire",
-            durations = listOf(2500, 2000, 1500, 2500)),
+            durations = listOf(2200, 1800, 2200, 1800, 1400)),
         CustomEffect(name = "Bonfire", colors = listOf(0xFF4A00, 0xFF8A10),
             transition = Transition.FLICKER, stepMs = 180, icon = "fire"),
         CustomEffect(name = "Abyss Watchers", colors = listOf(0xA00018, 0x1030C0),
@@ -263,7 +277,7 @@ class EffectStore(context: Context) {
             transition = Transition.BREATHE, stepMs = 2500, icon = "bolt"),
         CustomEffect(name = "Chainsaw Devil", colors = listOf(0xFF0000, 0xFF5A00),
             transition = Transition.FLICKER, stepMs = 180, icon = "fire"),
-        CustomEffect(name = "Frieren", colors = listOf(0x40FFB0, 0xFFD27F, 0xA080FF),
+        CustomEffect(name = "Frieren", colors = listOf(0x00FF90, 0xFFB000, 0x7A30FF),
             transition = Transition.FADE, stepMs = 9000, icon = "spa"),
         CustomEffect(name = "Zero Two", colors = listOf(0xFF2D78, 0xFF0030, 0x00C8FF),
             transition = Transition.FADE, stepMs = 5000, icon = "palette"),
