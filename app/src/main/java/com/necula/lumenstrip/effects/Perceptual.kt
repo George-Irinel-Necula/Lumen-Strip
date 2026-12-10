@@ -71,6 +71,15 @@ object Perceptual {
         return cum
     }
 
+    /** Like [paceTable], but each bit of the path counts [weight]× (user-tuned pacing). */
+    fun paceTableWeighted(colorAt: (Float) -> Int, space: (Int) -> FloatArray, weight: (Int) -> Float): FloatArray {
+        val cols = IntArray(N + 1) { colorAt(it / N.toFloat()) }
+        val pts = Array(N + 1) { space(cols[it]) }
+        val cum = FloatArray(N + 1)
+        for (i in 1..N) cum[i] = cum[i - 1] + dist(pts[i - 1], pts[i]) * weight(cols[i])
+        return cum
+    }
+
     /** Path length of a table (for sharing time between steps). */
     fun length(table: FloatArray): Float = table[N]
 

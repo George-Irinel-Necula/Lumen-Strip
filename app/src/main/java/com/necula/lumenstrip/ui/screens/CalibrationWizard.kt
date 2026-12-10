@@ -44,6 +44,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -100,8 +102,10 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
     var lowG by remember { mutableFloatStateOf(start.lowG) }
     var lowB by remember { mutableFloatStateOf(start.lowB) }
     var lowFocus by remember { mutableIntStateOf(0) } // 0 = red, 1 = green, 2 = blue
+    val pace = remember { mutableStateListOf<Float>().apply { addAll(start.pace) } }
+    var paceSel by remember { mutableIntStateOf(4) } // start on Green
 
-    fun cal() = Calibration(gr, gg, gb, gamma, temp, tint, shift.toList(), lowR, lowG, lowB)
+    fun cal() = Calibration(gr, gg, gb, gamma, temp, tint, shift.toList(), lowR, lowG, lowB, pace.toList())
     fun nudge(dTemp: Float, dTint: Float) {
         temp = (temp + dTemp).coerceIn(-1f, 1f)
         tint = (tint + dTint).coerceIn(-1f, 1f)
@@ -117,6 +121,7 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
             3 -> vm.previewOn(address, 0xFFFFFF, order, Calibration(gr, gg, gb, 1f))
             4 -> vm.previewOn(address, TEST_COLORS[testIdx].second, order, cal())
             5 -> vm.previewOn(address, anchorColor(anchor), order, cal())
+            7 -> Unit // the test rainbow below runs on its own
             6 -> {
                 // only the focused color, raw, at the chosen level
                 val level = ((when (lowFocus) { 0 -> lowR; 1 -> lowG; else -> lowB }) * 255f).toInt().coerceIn(0, 255)
@@ -124,6 +129,29 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                 vm.previewOn(address, rgb, order, null)
             }
             else -> Unit
+        }
+    }
+
+    // step 7: a slow test rainbow through the 12 wheel colors, paced with the current settings
+    val calNow by rememberUpdatedState(cal())
+    val orderNow by rememberUpdatedState(order)
+    LaunchedEffect(step == 7) {
+        if (step != 7) return@LaunchedEffect
+        val anchors = (0 until 12).map { anchorColor(it) }
+        var seg = 0
+        while (true) {
+            val c = calNow
+            val lens = (0 until 12).map { vm.paceDistance(null, anchors[it], anchors[(it + 1) % 12], c) }
+            val total = lens.sum().coerceAtLeast(1e-4f)
+            val ms = (14_000f * lens[seg] / total).toLong().coerceAtLeast(150L)
+            val frames = (ms / 50L).toInt().coerceAtLeast(1)
+            val from = anchors[seg]
+            val to = anchors[(seg + 1) % 12]
+            for (f in 0..frames) {
+                vm.sendLedColor(address, vm.fadeColorWith(calNow, from, to, f / frames.toFloat(), true), orderNow)
+                delay(50L)
+            }
+            seg = (seg + 1) % 12
         }
     }
 
@@ -164,10 +192,10 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                 Text("Calibrate", style = MaterialTheme.typography.titleLarge)
                 Text(name, style = MaterialTheme.typography.bodySmall, color = TextLo)
             }
-            if (step in 1..6) {
+            if (step in 1..7) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(end = 16.dp)) {
                     val idx = if (step <= 2) 0 else step - 2
-                    repeat(5) { i ->
+                    repeat(6) { i ->
                         Box(Modifier.size(width = if (i == idx) 18.dp else 6.dp, height = 6.dp).clip(CircleShape)
                             .background(if (i <= idx) Violet else Surface3))
                     }
@@ -198,7 +226,11 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                         }
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(onClick = { step = 6 }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Just set dim levels (smoother fades)")
+                            Text("Just set dim levels")
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(onClick = { step = 7 }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Just tune fade pacing")
                         }
                         TextButton(onClick = { vm.resetCalibration(address); close() }) {
                             Text(
@@ -407,6 +439,58 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                     }
                     Body("Typical values are 5–20%. Leave a color at 0% if it glows right from the start.")
                 }
+                7 -> {
+                    Title("Step 6 · Fade pacing")
+                    Body(
+                        "Your strip is playing a slow rainbow. Every color should get about the same time. " +
+                            "If one lingers or flashes by, tap that color below and fix it."
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    (0 until 12).chunked(6).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 10.dp)) {
+                            row.forEach { i ->
+                                val w = pace[i]
+                                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(1f)
+                                            .clip(CircleShape)
+                                            .background(anchorColor(i).toComposeColor())
+                                            .border(if (i == paceSel) 3.dp else 0.dp, Color.White, CircleShape)
+                                            .clickable { paceSel = i }
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        if (w == 1f) "·" else if (w > 1f) "+" else "−",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (w == 1f) TextLo else Violet,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(Calibration.ANCHORS[paceSel].uppercase(), style = SectionLabel, modifier = Modifier.weight(1f))
+                        Text(
+                            "${"%.2f".format(pace[paceSel])}× time",
+                            style = MaterialTheme.typography.labelLarge, color = Violet, fontFamily = FontFamily.Monospace,
+                        )
+                        TextButton(onClick = { pace[paceSel] = 1f }) { Text("Reset", color = TextLo) }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        NudgeButton("Lingers", Color(0xFF7FA8FF), Modifier.weight(1f)) {
+                            pace[paceSel] = (pace[paceSel] / 1.25f).coerceIn(0.2f, 5f)
+                        }
+                        NudgeButton("Too quick", Color(0xFFFFC266), Modifier.weight(1f)) {
+                            pace[paceSel] = (pace[paceSel] * 1.25f).coerceIn(0.2f, 5f)
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Body("\"Lingers\" gives that color less time, \"Too quick\" gives it more. Changes show on the strip within a few seconds. Neighboring colors blend smoothly.")
+                    TextButton(onClick = { for (k in 0 until 12) pace[k] = 1f }) { Text("Reset all", color = TextLo) }
+                }
                 else -> {
                     Title("All set")
                     Body("Colors, fades and the schedule on $name now match the app. Built-in presets are generated by the controller itself, so calibration doesn't change those.")
@@ -440,7 +524,7 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                 1, 2 -> OutlinedButton(onClick = { seen.clear(); step = 3 }, modifier = Modifier.fillMaxWidth()) {
                     Text("Skip, keep current wiring ($order)")
                 }
-                3, 4, 5, 6 -> {
+                3, 4, 5, 6, 7 -> {
                     OutlinedButton(onClick = { if (step == 3) { seen.clear(); step = 1 } else step-- }, modifier = Modifier.weight(1f)) { Text("Back") }
                     Button(onClick = { step++ }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Violet)) { Text("Next") }
                 }

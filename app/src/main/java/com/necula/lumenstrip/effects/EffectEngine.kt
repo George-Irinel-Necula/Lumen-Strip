@@ -28,6 +28,8 @@ import kotlin.random.Random
 class EffectEngine(
     private val scope: CoroutineScope,
     private val output: (from: Int, to: Int, t: Float, wheel: Boolean) -> Unit,
+    /** how long the fade a→b should take relative to others (per-strip pacing); null = default */
+    private val distance: ((Int, Int) -> Float)? = null,
 ) {
     private var job: Job? = null
 
@@ -84,7 +86,7 @@ class EffectEngine(
 
     private suspend fun runEffect(e: CustomEffect) {
         val cols = e.colors.ifEmpty { listOf(0xFFFFFF) }
-        val lengths = segmentLengths(e, cols)
+        val lengths = segmentLengths(e, cols, distance)
         var i = 0
         while (true) {
             val step = (lengths[i % cols.size] / speed.coerceIn(0.25f, 4f)).toLong().coerceAtLeast(60L)
@@ -178,11 +180,11 @@ class EffectEngine(
          * fade moves at a steady speed instead of crawling through close colors and rushing
          * through distant ones.
          */
-        fun segmentLengths(e: CustomEffect, cols: List<Int>): List<Float> {
+        fun segmentLengths(e: CustomEffect, cols: List<Int>, distance: ((Int, Int) -> Float)? = null): List<Float> {
             val base = cols.indices.map { e.lengthOf(it).toFloat() }
             if (e.durations != null || !e.evenPace || e.transition != Transition.FADE || cols.size < 2) return base
             val n = cols.size
-            val dist = (0 until n).map { colorDistance(cols[it], cols[(it + 1) % n]) }
+            val dist = (0 until n).map { (distance ?: ::colorDistance)(cols[it], cols[(it + 1) % n]) }
             val avg = dist.average().toFloat()
             if (avg <= 0f) return base
             val w = dist.map { maxOf(it, avg * 0.3f) }

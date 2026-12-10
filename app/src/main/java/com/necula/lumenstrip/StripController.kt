@@ -47,9 +47,13 @@ class StripController(
     var currentMode: Mode = Mode.Solid(color)
     private var modeBeforeOff: Mode = Mode.Solid(color)
 
-    val engine = EffectEngine(scope) { from, to, t, wheel ->
-        for (a in destinations()) hub.ble.sendLatest(a, KEY_COLOR, hub.fadeBytes(a, from, to, t, wheel))
-    }
+    val engine = EffectEngine(
+        scope,
+        output = { from, to, t, wheel ->
+            for (a in destinations()) hub.ble.sendLatest(a, KEY_COLOR, hub.fadeBytes(a, from, to, t, wheel))
+        },
+        distance = { a, b -> hub.paceDistance(destinations().firstOrNull(), a, b) },
+    )
 
     // -------------------------------------------------------------- sending
 

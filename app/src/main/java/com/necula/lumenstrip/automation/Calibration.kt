@@ -32,7 +32,32 @@ data class Calibration(
     val lowR: Float = 0f,
     val lowG: Float = 0f,
     val lowB: Float = 0f,
+    /**
+     * Fade pacing, 12 hues around the wheel: >1 = that color gets more time in fades,
+     * <1 = less. Tuned by eye in the wizard because every strip / eye sees it differently.
+     */
+    val pace: List<Float> = NO_PACE,
 ) {
+    private val hasPace = pace.any { it != 1f }
+
+    /** Pacing weight for a (LED) color: blends between the two nearest hues, fades to 1 for pale colors. */
+    fun paceWeight(c: Int): Float {
+        if (!hasPace) return 1f
+        val r = ((c shr 16) and 0xff) / 255f
+        val g = ((c shr 8) and 0xff) / 255f
+        val b = (c and 0xff) / 255f
+        val max = maxOf(r, g, b)
+        val min = minOf(r, g, b)
+        if (max <= 0f) return 1f
+        val sat = (max - min) / max
+        val h = hue(r, g, b, max, min)
+        val pos = h / 30f
+        val i0 = floor(pos).toInt() % 12
+        val i1 = (i0 + 1) % 12
+        val t = pos - floor(pos)
+        val w = pace[i0] * (1 - t) + pace[i1] * t
+        return 1f + (w - 1f) * sat
+    }
     private val hasLow = lowR > 0f || lowG > 0f || lowB > 0f
 
     /**
@@ -137,17 +162,19 @@ data class Calibration(
         return if (h < 0) h + 360f else h
     }
 
-    val isDefault: Boolean get() = r == 1f && g == 1f && b == 1f && gamma == 1f && !hasShift && !hasLow
+    val isDefault: Boolean get() = r == 1f && g == 1f && b == 1f && gamma == 1f && !hasShift && !hasLow && !hasPace
 
     fun toJson(): String = JSONObject()
         .put("r", r.toDouble()).put("g", g.toDouble()).put("b", b.toDouble())
         .put("gamma", gamma.toDouble()).put("temp", temp.toDouble()).put("tint", tint.toDouble())
         .put("shift", JSONArray().also { a -> hueShift.forEach { a.put(it.toDouble()) } })
         .put("lowR", lowR.toDouble()).put("lowG", lowG.toDouble()).put("lowB", lowB.toDouble())
+        .put("pace", JSONArray().also { a -> pace.forEach { a.put(it.toDouble()) } })
         .toString()
 
     companion object {
         val NO_SHIFT: List<Float> = List(12) { 0f }
+        val NO_PACE: List<Float> = List(12) { 1f }
         const val MAX_SHIFT_DEG = 30f
         const val MIN_GAP_DEG = 8f
 
@@ -167,6 +194,7 @@ data class Calibration(
                 o.optDouble("temp", 0.0).toFloat(), o.optDouble("tint", 0.0).toFloat(),
                 fix,
                 o.optDouble("lowR", 0.0).toFloat(), o.optDouble("lowG", 0.0).toFloat(), o.optDouble("lowB", 0.0).toFloat(),
+                o.optJSONArray("pace")?.takeIf { it.length() == 12 }?.let { p -> List(12) { p.getDouble(it).toFloat() } } ?: NO_PACE,
             )
         }.getOrDefault(Calibration())
 
