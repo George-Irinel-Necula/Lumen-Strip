@@ -84,7 +84,7 @@ class LumenService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_lumen)
-            .setContentTitle("Lumen Strip is running")
+            .setContentTitle("NeoLumen is running")
             .setContentText("Schedule, effects and auto-off stay active")
             .setContentIntent(open)
             .addAction(0, "Stop", stop)

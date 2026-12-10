@@ -259,16 +259,16 @@ private fun TopBar(status: BleLedManager.Status, deviceName: String?, onDeviceCl
         Column(Modifier.weight(1f)) {
             Text(
                 buildAnnotatedString {
+                    withStyle(SpanStyle(color = com.necula.lumenstrip.ui.theme.VioletInk)) { append("Neo") }
                     append("Lumen")
-                    withStyle(SpanStyle(color = TextLo)) { append(" Strip") }
                 },
                 style = MaterialTheme.typography.headlineMedium,
             )
         }
         val (dot, label) = when (status) {
             BleLedManager.Status.CONNECTED -> Ok to (deviceName ?: "Connected")
-            BleLedManager.Status.CONNECTING -> Color(0xFFFBBF24) to "Connecting…"
-            BleLedManager.Status.DISCONNECTED -> Color(0xFFFF5A6E) to "Connect"
+            BleLedManager.Status.CONNECTING -> com.necula.lumenstrip.ui.theme.Warning to "Connecting…"
+            BleLedManager.Status.DISCONNECTED -> com.necula.lumenstrip.ui.theme.Danger to "Connect"
         }
         Row(
             Modifier

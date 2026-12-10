@@ -25,17 +25,17 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --stacktrace
-          cp app/build/outputs/apk/release/app-release.apk LumenStrip.apk
+          cp app/build/outputs/apk/release/app-release.apk NeoLumen.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: LumenStrip-apk
-          path: LumenStrip.apk
+          name: NeoLumen-apk
+          path: NeoLumen.apk
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.1-build-${{ github.run_number }}
-          name: Lumen Strip build ${{ github.run_number }}
-          body: Download LumenStrip.apk below and open it on your phone to install.
-          files: LumenStrip.apk
+          name: NeoLumen build ${{ github.run_number }}
+          body: Download NeoLumen.apk below and open it on your phone to install.
+          files: NeoLumen.apk

@@ -39,7 +39,7 @@ object DebugLog {
     }
 
     fun text(appVersion: String): String = synchronized(lines) {
-        "Lumen Strip $appVersion debug log\n" + lines.joinToString("\n")
+        "NeoLumen $appVersion debug log\n" + lines.joinToString("\n")
     }
 
     fun clear() = synchronized(lines) {
