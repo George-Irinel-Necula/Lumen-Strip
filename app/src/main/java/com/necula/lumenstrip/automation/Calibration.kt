@@ -53,15 +53,16 @@ data class Calibration(
     /** timeWarp[0] = where the strip really looks RED (a few degrees either side of 0), so the
      *  pink → red and red → orange ends of the wheel get calibrated too. */
     private val warpX: FloatArray by lazy {
-        val red = timeWarp.getOrElse(0) { 0f }.coerceIn(-RED_RANGE, RED_RANGE)
-        FloatArray(13) { k -> if (k == 0) red else if (k == 12) red + 360f else timeWarp.getOrElse(k) { k * 30f } }
+        val w = normalizeWarp(timeWarp)
+        val red = w[0].coerceIn(-RED_RANGE, RED_RANGE)
+        FloatArray(25) { k -> if (k == 0) red else if (k == 24) red + 360f else w[k] }
     }
 
     /** Perceived position (0..360, in "wheel color" units) → app hue. */
     fun appOf(perceived: Float): Float {
         val p = ((perceived % 360f) + 360f) % 360f
-        val k = floor(p / 30f).toInt().coerceIn(0, 11)
-        val f = (p - k * 30f) / 30f
+        val k = floor(p / 15f).toInt().coerceIn(0, 23)
+        val f = (p - k * 15f) / 15f
         val h = warpX[k] + (warpX[k + 1] - warpX[k]) * f
         return ((h % 360f) + 360f) % 360f
     }
@@ -70,11 +71,11 @@ data class Calibration(
     fun perceivedOf(appHue: Float): Float {
         var h = ((appHue % 360f) + 360f) % 360f
         if (h < warpX[0]) h += 360f
-        if (h >= warpX[12]) h -= 360f
+        if (h >= warpX[24]) h -= 360f
         var k = 0
-        while (k < 11 && warpX[k + 1] <= h) k++
+        while (k < 23 && warpX[k + 1] <= h) k++
         val span = (warpX[k + 1] - warpX[k]).coerceAtLeast(1e-3f)
-        return k * 30f + 30f * ((h - warpX[k]) / span).coerceIn(0f, 1f)
+        return k * 15f + 15f * ((h - warpX[k]) / span).coerceIn(0f, 1f)
     }
     private val hasPace = pace.any { it != 1f }
 
@@ -213,7 +214,7 @@ data class Calibration(
         return if (h < 0) h + 360f else h
     }
 
-    val isDefault: Boolean get() = r == 1f && g == 1f && b == 1f && gamma == 1f && !hasShift && !hasLow && !hasPace && timeWarp == NO_WARP && even == 0f
+    val isDefault: Boolean get() = r == 1f && g == 1f && b == 1f && gamma == 1f && !hasShift && !hasLow && !hasPace && normalizeWarp(timeWarp) == NO_WARP && even == 0f
 
     fun toJson(): String = JSONObject()
         .put("r", r.toDouble()).put("g", g.toDouble()).put("b", b.toDouble())
@@ -228,7 +229,21 @@ data class Calibration(
     companion object {
         val NO_SHIFT: List<Float> = List(12) { 0f }
         val NO_PACE: List<Float> = List(12) { 1f }
-        val NO_WARP: List<Float> = List(12) { it * 30f }
+        /** 24 timing points: every color and every halfway point (k × 15°) */
+        val NO_WARP: List<Float> = List(24) { it * 15f }
+
+        /** Older calibrations had 12 points (colors only): fill in the halfway points. */
+        fun normalizeWarp(w: List<Float>): List<Float> = when (w.size) {
+            24 -> w
+            12 -> List(24) { i ->
+                if (i % 2 == 0) w[i / 2] else {
+                    val a = w[i / 2]
+                    val b = if (i / 2 + 1 < 12) w[i / 2 + 1] else w[0] + 360f
+                    (a + b) / 2f
+                }
+            }
+            else -> NO_WARP
+        }
         /** how far (degrees) the "really red" point may sit from hue 0 */
         const val RED_RANGE = 25f
         const val MAX_SHIFT_DEG = 40f
@@ -274,7 +289,8 @@ data class Calibration(
                 fix,
                 o.optDouble("lowR", 0.0).toFloat(), o.optDouble("lowG", 0.0).toFloat(), o.optDouble("lowB", 0.0).toFloat(),
                 o.optJSONArray("pace")?.takeIf { it.length() == 12 }?.let { p -> List(12) { p.getDouble(it).toFloat() } } ?: NO_PACE,
-                o.optJSONArray("twarp")?.takeIf { it.length() == 12 }?.let { p -> List(12) { p.getDouble(it).toFloat() } } ?: NO_WARP,
+                o.optJSONArray("twarp")?.takeIf { it.length() == 12 || it.length() == 24 }
+                    ?.let { p -> normalizeWarp(List(p.length()) { p.getDouble(it).toFloat() }) } ?: NO_WARP,
                 o.optDouble("even", 0.0).toFloat().coerceIn(0f, 1f),
             )
         }.getOrDefault(Calibration())

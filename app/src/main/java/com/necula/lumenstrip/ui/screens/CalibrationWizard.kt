@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -118,7 +119,15 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
     var even by remember { mutableFloatStateOf(start.even) }
     var loopSec by remember { mutableFloatStateOf(14f) } // test rainbow: seconds per full loop
     var focusMode by remember { mutableStateOf(false) } // (unused now)
-    val warp = remember { mutableStateListOf<Float>().apply { addAll(start.timeWarp) } }
+    val warp = remember { mutableStateListOf<Float>().apply { addAll(Calibration.normalizeWarp(start.timeWarp)) } }
+    // fine-tune one section (colors + halfway points)
+    var fineFrom by remember { mutableIntStateOf(8) } // Blue
+    var fineTo by remember { mutableIntStateOf(10) } // Magenta
+    val fineTaps = remember { mutableStateListOf<Float>() }
+    fun warpAt(g: Int): Float = if (g >= 24) warp[0] + 360f else warp[g]
+    fun fineLabel(g: Int): String = if (g % 2 == 1)
+        "Halfway ${Calibration.ANCHORS[(g - 1) / 2 % 12]} → ${Calibration.ANCHORS[(g + 1) / 2 % 12]}"
+        else Calibration.ANCHORS[g / 2 % 12]
     var tapPhase by remember { mutableIntStateOf(0) } // 0 = preview, 1 = countdown, 2 = tapping, 3 = done
     var countdown by remember { mutableIntStateOf(3) }
     /** hue (raw, degrees) where you saw each color, already corrected for reaction time */
@@ -200,11 +209,54 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                     xs[0] = maxOf(minOf(redTap, r, taps[0] - 3f), -r, taps[10] - 360f + 3f)
                     for (k in 1..11) xs[k] = taps[k - 1]
                     for (k in 1..11) xs[k] = maxOf(xs[k - 1] + 3f, minOf(xs[k], xs[0] + 360f - 3f * (12 - k)))
-                    for (k in 0..11) warp[k] = xs[k]
+                    for (k in 0..11) {
+                        warp[2 * k] = xs[k]
+                        warp[2 * k + 1] = (xs[k] + (if (k < 11) xs[k + 1] else xs[0] + 360f)) / 2f
+                    }
                     tapResult = if (taps.size >= 12) "Timing measured. The strip now plays your new timing."
                         else "Timing measured (missed the last red tap, so red stays at its default)."
                 } else {
                     tapResult = "Missed some colors (${taps.size}/11 taps). Try again, maybe a bit slower."
+                }
+                tapPhase = 3
+            }
+            4 -> {
+                for (k in 3 downTo 1) {
+                    countdown = k
+                    vm.sendLedColor(address, vm.tapTestColor(calNow, warpAt(2 * fineFrom)), orderNow)
+                    delay(1000L)
+                }
+                fineTaps.clear()
+                baseHue = warpAt(2 * fineFrom)
+                currentHue = baseHue
+                retrySlow = 1f
+                runStart = SystemClock.uptimeMillis()
+                tapPhase = 5
+            }
+            5 -> {
+                val n = 2 * (fineTo - fineFrom)
+                val hStart = warpAt(2 * fineFrom)
+                val hEnd = warpAt(2 * fineTo)
+                while (true) {
+                    // twice as slow as the main test (halfway points need time)
+                    val spanMs = (fineTo - fineFrom) * tapLoopNow / 12f * 2f * tapMult * retrySlow * 1000f
+                    val hue = baseHue + (hEnd - hStart) * (SystemClock.uptimeMillis() - runStart) / spanMs
+                    if (fineTaps.size >= n || hue > hEnd + 15f) break
+                    currentHue = hue
+                    vm.sendLedColor(address, vm.tapTestColor(calNow, hue), orderNow)
+                    delay(30L)
+                }
+                if (fineTaps.size >= n) {
+                    for (j in 0 until n) {
+                        val g = 2 * fineFrom + 1 + j
+                        if (g >= 24) warp[0] = (fineTaps[j] - 360f).coerceIn(-Calibration.RED_RANGE, Calibration.RED_RANGE)
+                        else warp[g] = fineTaps[j]
+                    }
+                    // keep the whole map strictly increasing
+                    for (k in 1..23) warp[k] = maxOf(warp[k], warp[k - 1] + 1.5f).coerceAtMost(warp[0] + 360f - 1.5f * (24 - k))
+                    tapResult = "Fine-tuned ${Calibration.ANCHORS[fineFrom]} → ${Calibration.ANCHORS[fineTo % 12]}."
+                } else {
+                    tapResult = "Missed some points (${fineTaps.size}/$n). Try again, maybe with more slow motion."
                 }
                 tapPhase = 3
             }
@@ -464,11 +516,11 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         // looks too much like the previous color → lean toward the next one
                         NudgeButton("Too ${Calibration.ANCHORS[prev].lowercase()}", anchorColor(prev).toComposeColor(), Modifier.weight(1f)) {
-                            shift[anchor] = (shift[anchor] + 0.1f).coerceIn(-1f, 1f)
+                            shift[anchor] = (shift[anchor] + 0.1f).coerceIn(-1.5f, 1.5f)
                             matched.remove(anchor)
                         }
                         NudgeButton("Too ${Calibration.ANCHORS[next].lowercase()}", anchorColor(next).toComposeColor(), Modifier.weight(1f)) {
-                            shift[anchor] = (shift[anchor] - 0.1f).coerceIn(-1f, 1f)
+                            shift[anchor] = (shift[anchor] - 0.1f).coerceIn(-1.5f, 1.5f)
                             matched.remove(anchor)
                         }
                     }
@@ -559,10 +611,67 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                 7 -> {
                     Title("Step 6 · Fade timing")
                     when (tapPhase) {
-                        1 -> {
+                        1, 4 -> {
                             Spacer(Modifier.height(20.dp))
                             Text("Get ready… $countdown", style = MaterialTheme.typography.displaySmall)
-                            Body("The strip is red. When the rainbow starts, tap the moment the strip looks like the color shown.")
+                            Body(
+                                if (tapPhase == 1) "The strip is red. When the rainbow starts, tap the moment the strip looks like the color shown."
+                                else "The strip is ${Calibration.ANCHORS[fineFrom]}. It will fade slowly to ${Calibration.ANCHORS[fineTo % 12]}: tap at each color AND each halfway point."
+                            )
+                        }
+                        5 -> {
+                            val n = 2 * (fineTo - fineFrom)
+                            val g = 2 * fineFrom + 1 + fineTaps.size
+                            val done = fineTaps.size >= n
+                            if (retrySlow != 1f) {
+                                Text("Replaying 2× slower. Take your time.", style = MaterialTheme.typography.labelLarge, color = Violet,
+                                    modifier = Modifier.padding(bottom = 6.dp))
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(if (done) "All tapped!" else "Tap when the strip looks", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                                Text("${fineTaps.size} / $n", style = MaterialTheme.typography.labelLarge, color = Violet)
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Box(
+                                Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(24.dp))
+                                    .background((android.graphics.Color.HSVToColor(floatArrayOf((g * 15f) % 360f, 1f, 1f)) and 0xFFFFFF).toComposeColor()),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(if (done) "" else fineLabel(g).uppercase(), style = MaterialTheme.typography.titleLarge, color = Color.Black.copy(alpha = 0.7f))
+                            }
+                            Spacer(Modifier.height(16.dp))
+                            Button(
+                                enabled = !done,
+                                onClick = {
+                                    if (fineTaps.size < n) {
+                                        val spanMs = (fineTo - fineFrom) * tapLoopSec / 12f * 2f * tapMult * retrySlow * 1000f
+                                        val back = (warpAt(2 * fineTo) - warpAt(2 * fineFrom)) * REACTION_MS / spanMs
+                                        val prev = fineTaps.lastOrNull() ?: warpAt(2 * fineFrom)
+                                        fineTaps.add((currentHue - back).coerceAtLeast(prev + 0.5f))
+                                        if (retrySlow != 1f) {
+                                            baseHue = currentHue
+                                            runStart = SystemClock.uptimeMillis()
+                                            retrySlow = 1f
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth().height(150.dp),
+                                shape = RoundedCornerShape(28.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Violet),
+                            ) { Text("TAP", style = MaterialTheme.typography.displaySmall) }
+                            Row {
+                                TextButton(onClick = {
+                                    if (fineTaps.isNotEmpty()) {
+                                        fineTaps.removeAt(fineTaps.lastIndex)
+                                        baseHue = fineTaps.lastOrNull() ?: warpAt(2 * fineFrom)
+                                        currentHue = baseHue
+                                        retrySlow = 2f
+                                        runStart = SystemClock.uptimeMillis()
+                                    }
+                                }) { Text("Undo & replay slower", color = TextLo) }
+                                Spacer(Modifier.weight(1f))
+                                TextButton(onClick = { tapPhase = 0 }) { Text("Stop", color = TextLo) }
+                            }
                         }
                         2 -> {
                             val finishing = taps.size >= 12
@@ -678,6 +787,29 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                                 colors = ButtonDefaults.buttonColors(containerColor = Violet),
                             ) { Text(if (tapResult == null) "Start tap test" else "Run tap test again") }
                             Spacer(Modifier.height(18.dp))
+                            Text("FINE-TUNE A SECTION", style = SectionLabel)
+                            Body("If one stretch still rushes (like blue → magenta), replay just that part twice as slow and also tap the halfway points.")
+                            Spacer(Modifier.height(6.dp))
+                            Text("From", style = MaterialTheme.typography.labelLarge)
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                (0..11).forEach { a ->
+                                    AnchorPill(a, a == fineFrom) {
+                                        fineFrom = a
+                                        if (fineTo <= a) fineTo = (a + 2).coerceAtMost(12)
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text("To", style = MaterialTheme.typography.labelLarge)
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                (fineFrom + 1..12).forEach { a -> AnchorPill(a % 12, a == fineTo) { fineTo = a } }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = { tapResult = null; tapPhase = 4 },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text("Fine-tune ${Calibration.ANCHORS[fineFrom]} → ${Calibration.ANCHORS[fineTo % 12]} (${2 * (fineTo - fineFrom)} taps)") }
+                            Spacer(Modifier.height(18.dp))
                             Text("PREVIEW", style = SectionLabel)
                             Body("The strip is playing a rainbow with your current timing. Each color should get the same time.")
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -705,7 +837,7 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                                 "Green and blue LEDs are way stronger than red, so yellow/green/cyan surge in brightness. Raise this until the rainbow stays about equally bright. 0% = full power on every color.",
                                 style = MaterialTheme.typography.bodySmall, color = TextLo,
                             )
-                            TextButton(onClick = { for (k in 0..11) warp[k] = k * 30f; tapResult = null }) {
+                            TextButton(onClick = { for (k in 0..23) warp[k] = k * 15f; tapResult = null }) {
                                 Text("Reset timing", color = TextLo)
                             }
                         }
@@ -763,6 +895,19 @@ private fun pct(v: Float) = "${(v * 100).toInt()}%"
 /** typical time between seeing a change and tapping */
 private const val REACTION_MS = 250L
 
+@Composable
+private fun AnchorPill(i: Int, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.clip(RoundedCornerShape(50)).background(if (selected) Violet else Surface1)
+            .clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(10.dp).clip(CircleShape).background(anchorColor(i).toComposeColor()))
+        Spacer(Modifier.width(6.dp))
+        Text(Calibration.ANCHORS[i], style = MaterialTheme.typography.labelMedium, color = if (selected) Color.White else TextLo)
+    }
+}
+
 private fun anchorColor(i: Int): Int =
     android.graphics.Color.HSVToColor(floatArrayOf(i * 30f, 1f, 1f)) and 0xFFFFFF
 
@@ -772,7 +917,8 @@ private fun LeanSlider(left: String, right: String, leftColor: Color, rightColor
         Slider(
             value = value,
             onValueChange = { onChange(if (kotlin.math.abs(it) < 0.04f) 0f else it) },
-            valueRange = -1f..1f,
+            // ±1 = 40°, extended to ±1.5 (60°) for strips that need a bigger push (e.g. green)
+            valueRange = -1.5f..1.5f,
             colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Surface3, inactiveTrackColor = Surface3),
         )
         Row(verticalAlignment = Alignment.CenterVertically) {

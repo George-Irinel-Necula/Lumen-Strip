@@ -12,8 +12,8 @@ android {
         applicationId = "com.necula.lumenstrip"
         minSdk = 26
         targetSdk = 35
-        versionCode = 48
-        versionName = "1.47"
+        versionCode = 49
+        versionName = "1.48"
     }
 
     buildTypes {
