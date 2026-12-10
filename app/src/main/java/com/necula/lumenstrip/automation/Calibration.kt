@@ -28,6 +28,26 @@ data class Calibration(
 ) {
     private val hasShift = hueShift.any { it != 0f }
 
+    /**
+     * Where each anchor hue ends up. Kept strictly increasing (at least [MIN_GAP_DEG] apart),
+     * so neighboring tweaks can never fold back on each other and make in-between hues wobble.
+     */
+    private val warpAnchors: FloatArray by lazy {
+        val a = FloatArray(13)
+        for (i in 0 until 12) a[i] = i * 30f + hueShift[i] * MAX_SHIFT_DEG
+        for (i in 1 until 12) if (a[i] < a[i - 1] + MIN_GAP_DEG) a[i] = a[i - 1] + MIN_GAP_DEG
+        a[12] = a[0] + 360f
+        for (i in 11 downTo 1) if (a[i] > a[i + 1] - MIN_GAP_DEG) a[i] = a[i + 1] - MIN_GAP_DEG
+        a
+    }
+
+    private fun warp(h: Float): Float {
+        val pos = h / 30f
+        val i = floor(pos).toInt().coerceIn(0, 11)
+        val t = pos - i
+        return warpAnchors[i] + (warpAnchors[i + 1] - warpAnchors[i]) * t
+    }
+
     fun apply(rgb: Int): Int {
         var ir = ((rgb shr 16) and 0xff) / 255f
         var ig = ((rgb shr 8) and 0xff) / 255f
@@ -39,9 +59,10 @@ data class Calibration(
             val sat = if (max == 0f) 0f else (max - min) / max
             if (sat > 0f) {
                 val h = hue(ir, ig, ib, max, min)
-                val shift = shiftAt(h) * MAX_SHIFT_DEG * sat
+                val shift = (warp(h) - h) * sat
                 if (shift != 0f) {
-                    val out = hsvToRgb((h + shift + 360f) % 360f, sat, max)
+                    val nh = ((h + shift) % 360f + 360f) % 360f
+                    val out = hsvToRgb(nh, sat, max)
                     ir = out[0]; ig = out[1]; ib = out[2]
                 }
             }
@@ -66,15 +87,6 @@ data class Calibration(
         val gg = (cg * k * 255f).roundToInt().coerceIn(0, 255)
         val bb = (cb * k * 255f).roundToInt().coerceIn(0, 255)
         return (rr shl 16) or (gg shl 8) or bb
-    }
-
-    /** Blended lean (-1..1) for a hue in degrees. */
-    private fun shiftAt(h: Float): Float {
-        val pos = (h / 30f).let { if (it >= 12f) it - 12f else it }
-        val i0 = floor(pos).toInt() % 12
-        val i1 = (i0 + 1) % 12
-        val t = pos - floor(pos)
-        return hueShift[i0] * (1 - t) + hueShift[i1] * t
     }
 
     private fun hsvToRgb(h: Float, s: Float, v: Float): FloatArray {
@@ -114,6 +126,7 @@ data class Calibration(
     companion object {
         val NO_SHIFT: List<Float> = List(12) { 0f }
         const val MAX_SHIFT_DEG = 30f
+        const val MIN_GAP_DEG = 8f
 
         /** Anchor names + hue (degrees), every 30°. */
         val ANCHORS = listOf(

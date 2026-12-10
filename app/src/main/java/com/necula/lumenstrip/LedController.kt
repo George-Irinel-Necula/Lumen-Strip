@@ -249,6 +249,19 @@ class LedController(private val app: Application, private val scope: CoroutineSc
         LedProtocol.color(calibrationFor(address).apply(rgb), variantFor(address), colorOrderFor(address))
 
     /** Wiring order stays per strip; the tint goes to the owner, so linked strips share it. */
+    /**
+     * One effect frame for one strip: calibrate the two end colors, then blend them on the
+     * LEDs. Calibration therefore only decides what each color looks like, never how the
+     * fade travels between them.
+     */
+    fun fadeBytes(address: String, from: Int, to: Int, t: Float): ByteArray {
+        if (t <= 0f || from == to) return colorBytes(address, from)
+        if (t >= 1f) return colorBytes(address, to)
+        val cal = calibrationFor(address)
+        val c = EffectEngine.mixLed(cal.apply(from), cal.apply(to), t)
+        return LedProtocol.color(c, variantFor(address), colorOrderFor(address))
+    }
+
     fun saveCalibration(address: String, order: ColorOrder, cal: Calibration) {
         val owner = calibrationOwner(address)
         calCache.clear()

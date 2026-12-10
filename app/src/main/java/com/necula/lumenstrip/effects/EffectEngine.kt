@@ -17,13 +17,17 @@ import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
- * Runs custom effects on the phone: it computes a color ~25 times a second and pushes
- * each frame to [output] (which sends it to the strip). The controller itself only knows
- * a few fixed animations, so this is what makes fully custom fades possible.
+ * Runs custom effects on the phone: several times a second it pushes a frame to [output]
+ * (which sends it to the strip). The controller itself only knows a few fixed animations,
+ * so this is what makes fully custom fades possible.
+ *
+ * A frame is (from, to, t): "t of the way from color A to color B". The strip side
+ * calibrates A and B and blends them on the LEDs, so calibration never bends the
+ * in-between colors (no wobbles, no rushed sections).
  */
 class EffectEngine(
     private val scope: CoroutineScope,
-    private val output: (Int) -> Unit,
+    private val output: (from: Int, to: Int, t: Float) -> Unit,
 ) {
     private var job: Job? = null
 
@@ -38,7 +42,7 @@ class EffectEngine(
 
     fun play(effect: CustomEffect) {
         stop()
-        lastSent = -1
+        lastKey = Long.MIN_VALUE
         speed = effect.speed
         _runningId.value = effect.id
         job = scope.launch(Dispatchers.Default) { runEffect(effect) }
@@ -50,16 +54,24 @@ class EffectEngine(
         _runningId.value = null
     }
 
-    @Volatile private var lastSent = -1
+    @Volatile private var lastKey = Long.MIN_VALUE
 
     /** Force the next frame to be sent even if unchanged (e.g. a strip just reconnected). */
-    fun resend() { lastSent = -1 }
+    fun resend() { lastKey = Long.MIN_VALUE }
 
-    private fun emit(c: Int) {
-        _liveColor.value = c
-        if (c == lastSent) return // nothing changed, save a Bluetooth packet
-        lastSent = c
-        output(c)
+    private fun emit(c: Int) = emitFade(c, c, 0f)
+
+    private fun emitFade(from: Int, to: Int, t: Float) {
+        val tt = t.coerceIn(0f, 1f)
+        _liveColor.value = when {
+            tt <= 0f -> from
+            tt >= 1f -> to
+            else -> lerp(from, to, tt)
+        }
+        val key = (from.toLong() shl 40) xor (to.toLong() shl 12) xor (tt * 1000f).roundToInt().toLong()
+        if (key == lastKey) return // nothing changed, save a Bluetooth packet
+        lastKey = key
+        output(from, to, tt)
     }
 
     /** Updates per second sent to the strip (user setting, 5..25). Lower = less battery. */
@@ -80,14 +92,14 @@ class EffectEngine(
                     val frame = frameFor(step)
                     val frames = max(1, (step / frame).toInt())
                     for (f in 0..frames) {
-                        emit(mix(from, to, f / frames.toFloat()))
+                        emitFade(from, to, f / frames.toFloat())
                         delay(frame)
                     }
                 }
                 Transition.JUMP -> {
                     emit(from)
                     // re-send occasionally so a reconnect picks the color up
-                    lastSent = -1
+                    lastKey = Long.MIN_VALUE
                     delay(step)
                 }
                 Transition.STROBE -> {
@@ -103,12 +115,12 @@ class EffectEngine(
                     for (f in 0..frames) {
                         val t = f / frames.toFloat()
                         val k = ((1 - cos(2 * PI * t)) / 2).toFloat()
-                        emit(scale(from, k * k)) // LEDs look too bright at low power, so curve it
+                        emitFade(0, from, k) // blended on the LEDs with the perceptual curve
                         delay(frame)
                     }
                 }
                 Transition.FLICKER -> {
-                    emit(scale(lerp(from, to, Random.nextFloat()), 0.45f + Random.nextFloat() * 0.55f))
+                    emitFade(0, lerp(from, to, Random.nextFloat()), 0.6f + Random.nextFloat() * 0.4f)
                     delay(Random.nextLong(40L, step.coerceAtLeast(41L) + 1))
                     i-- // stay on the same pair, the lerp mixes them
                 }
@@ -133,6 +145,24 @@ class EffectEngine(
                 val p = x + (y - x) * tt
                 return (p * p * 255f).roundToInt().coerceIn(0, 255)
             }
+            return (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+        }
+
+        /**
+         * Blend two already-calibrated LED colors: perceptual per channel (each channel only
+         * moves one way, so no hue wobble), and brightness glides smoothly between the two
+         * endpoints instead of dipping in the middle.
+         */
+        fun mixLed(a: Int, b: Int, t: Float): Int {
+            val m = mix(a, b, t)
+            fun maxCh(c: Int) = maxOf((c shr 16) and 0xff, (c shr 8) and 0xff, c and 0xff) / 255f
+            val ma = sqrt(maxCh(a))
+            val mb = sqrt(maxCh(b))
+            val target = (ma + (mb - ma) * t.coerceIn(0f, 1f)).let { it * it }
+            val cur = maxCh(m)
+            if (cur <= 0f) return m
+            val k = target / cur
+            fun ch(shift: Int) = (((m shr shift) and 0xff) * k).roundToInt().coerceIn(0, 255)
             return (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
         }
 
