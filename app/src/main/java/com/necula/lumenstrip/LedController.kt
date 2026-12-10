@@ -548,7 +548,7 @@ class LedController(private val app: Application, private val scope: CoroutineSc
         lastSlotId = slot.id
         val mode = slot.toMode()
         activeTargets().forEach { t ->
-            if (away) t.planMode(mode) else t.transitionTo(mode, scheduleFadeSec * 1000L)
+            if (away) t.planMode(mode, slot.brightness) else t.transitionTo(mode, scheduleFadeSec * 1000L, slot.brightness)
         }
     }
 

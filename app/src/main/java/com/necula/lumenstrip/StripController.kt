@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.necula.lumenstrip.automation.Mode
 import com.necula.lumenstrip.ble.LedProtocol
+import kotlin.math.roundToInt
 import com.necula.lumenstrip.ble.ProtocolVariant
 import com.necula.lumenstrip.effects.CustomEffect
 import com.necula.lumenstrip.effects.EffectEngine
@@ -79,13 +80,20 @@ class StripController(
         when (mode) {
             Mode.Off -> setPowerState(false)
             is Mode.Solid -> pickColor(mode.rgb)
-            is Mode.Preset -> if (force || activeHw != mode.code) playHw(mode.code) else ensureOn()
+            is Mode.Preset -> if (force || activeHw != mode.code) playHw(mode.code, mode.speed) else {
+                ensureOn()
+                mode.speed?.let { s -> latest(KEY_SPEED) { v -> LedProtocol.speed(s, v) } }
+            }
             is Mode.Custom -> {
                 val e = hub.effects.value.firstOrNull { it.id == mode.effectId }
                 when {
                     e == null -> setPowerState(false)
-                    engine.runningId.value == e.id -> { ensureOn(); engine.resend() }
-                    else -> playCustom(e)
+                    engine.runningId.value == e.id -> {
+                        ensureOn()
+                        mode.speed?.let { engine.speed = it }
+                        engine.resend()
+                    }
+                    else -> playCustom(e, mode.speed)
                 }
             }
         }
@@ -111,12 +119,14 @@ class StripController(
     fun restore() {
         if (currentMode != Mode.Off) {
             forceOn()
+            latest(KEY_BRIGHTNESS) { v -> LedProtocol.brightness(brightness, v) }
             applyMode(currentMode, force = true)
         }
     }
 
     /** Planned mode while away: remember it, apply it when we're back. */
-    fun planMode(mode: Mode) {
+    fun planMode(mode: Mode, bright: Int? = null) {
+        bright?.let { brightness = it.coerceIn(1, 100); prefs.edit().putInt(keyBrightness, brightness).apply() }
         currentMode = mode
         if (mode != Mode.Off) modeBeforeOff = mode
     }
@@ -151,11 +161,18 @@ class StripController(
      * Fade from whatever is showing into [mode] over [ms], then start it. Switching off fades
      * down to dark first. Used by the 24h schedule.
      */
-    fun transitionTo(mode: Mode, ms: Long) {
+    fun transitionTo(mode: Mode, ms: Long, bright: Int? = null) {
         cancelTransition()
         val from = shownColor()
         val to = startColorOf(mode)
+        val fromBright = brightness
+        val toBright = bright?.coerceIn(1, 100) ?: brightness
+        if (toBright != brightness) prefs.edit().putInt(keyBrightness, toBright).apply()
         if (ms <= 0L || (from == 0 && to == 0) || destinations().isEmpty()) {
+            if (toBright != brightness) {
+                brightness = toBright
+                latest(KEY_BRIGHTNESS) { v -> LedProtocol.brightness(brightness, v) }
+            }
             applyMode(mode, force = true)
             return
         }
@@ -174,6 +191,14 @@ class StripController(
             for (i in 0..steps) {
                 val t = i / steps.toFloat()
                 for (a in destinations()) hub.ble.sendLatest(a, KEY_COLOR, hub.fadeBytes(a, from, to, t, wheel))
+                if (toBright != fromBright) {
+                    // brightness glides along with the color
+                    val b = (fromBright + (toBright - fromBright) * t).roundToInt()
+                    if (b != brightness) {
+                        brightness = b
+                        latest(KEY_BRIGHTNESS) { v -> LedProtocol.brightness(b, v) }
+                    }
+                }
                 delay(frame)
             }
             transitionJob = null
@@ -290,31 +315,32 @@ class StripController(
         prefs.edit().putInt(keyBrightness, brightness).apply()
     }
 
-    fun playHw(code: Int) {
+    fun playHw(code: Int, speed: Int? = null) {
         if (transitionJob?.isActive == true && !inTransitionEnd) cancelTransition()
         engine.stop()
         clearLatest(KEY_COLOR)
         ensureOn()
         activeHw = code
-        startPresetTogether(code)
-        currentMode = Mode.Preset(code)
+        startPresetTogether(code, speed)
+        currentMode = Mode.Preset(code, speed)
     }
 
     /**
      * Write the preset to every strip back-to-back right now (skipping the queues), so
      * their animations start within a few milliseconds of each other.
      */
-    private fun startPresetTogether(code: Int) {
+    private fun startPresetTogether(code: Int, speed: Int? = null) {
         val dests = destinations()
         val failed = dests.filterNot { a -> hub.ble.sendNow(a, LedProtocol.effect(code, hub.variantFor(a))) }
         failed.forEach { a -> hub.ble.send(a, LedProtocol.effect(code, hub.variantFor(a))) }
-        cmd { v -> LedProtocol.speed(hub.hwSpeed, v) }
+        val s = speed ?: hub.hwSpeed
+        cmd { v -> LedProtocol.speed(s, v) }
     }
 
     /** Restart the current preset on all strips at once (they drift apart over time). */
     fun resyncPreset() {
         val code = activeHw ?: return
-        startPresetTogether(code)
+        startPresetTogether(code, (currentMode as? Mode.Preset)?.speed)
     }
 
     fun sendHwSpeed() {
@@ -325,13 +351,14 @@ class StripController(
         if (engine.runningId.value == e.id) stopEffect() else playCustom(e)
     }
 
-    fun playCustom(e: CustomEffect) {
+    fun playCustom(e: CustomEffect, speed: Float? = null) {
         if (transitionJob?.isActive == true && !inTransitionEnd) cancelTransition()
         activeHw = null
         ensureOn()
         engine.fps = hub.fps
         engine.play(e)
-        currentMode = Mode.Custom(e.id)
+        speed?.let { engine.speed = it.coerceIn(0.25f, 4f) }
+        currentMode = Mode.Custom(e.id, speed)
     }
 
     fun stopEffect() {

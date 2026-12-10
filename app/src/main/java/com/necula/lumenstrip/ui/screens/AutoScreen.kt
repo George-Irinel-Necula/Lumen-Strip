@@ -58,6 +58,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -92,6 +93,8 @@ import com.necula.lumenstrip.ui.theme.TextLo
 import com.necula.lumenstrip.ui.theme.Violet
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
+import com.necula.lumenstrip.ui.components.EffectSpeedSlider
+import com.necula.lumenstrip.ui.components.formatSpeed
 
 @SuppressLint("BatteryLife")
 @Composable
@@ -390,11 +393,20 @@ private fun slotBrush(slot: ScheduleSlot, effects: List<CustomEffect>): Brush = 
     SlotAction.CUSTOM -> stripBrush(effects.firstOrNull { it.id == slot.effectId }?.colors ?: listOf(0x333344))
 }
 
-private fun slotLabel(slot: ScheduleSlot, effects: List<CustomEffect>): String = when (slot.action) {
-    SlotAction.OFF -> "Lights off"
-    SlotAction.COLOR -> "Color ${slot.color.toHex()}"
-    SlotAction.PRESET -> "Preset · " + (HwEffects.all.firstOrNull { it.code == slot.presetCode }?.name ?: "?")
-    SlotAction.CUSTOM -> "Effect · " + (effects.firstOrNull { it.id == slot.effectId }?.name ?: "deleted (off)")
+private fun slotLabel(slot: ScheduleSlot, effects: List<CustomEffect>): String {
+    val base = when (slot.action) {
+        SlotAction.OFF -> "Lights off"
+        SlotAction.COLOR -> "Color ${slot.color.toHex()}"
+        SlotAction.PRESET -> "Preset · " + (HwEffects.all.firstOrNull { it.code == slot.presetCode }?.name ?: "?")
+        SlotAction.CUSTOM -> "Effect · " + (effects.firstOrNull { it.id == slot.effectId }?.name ?: "deleted (off)")
+    }
+    if (slot.action == SlotAction.OFF) return base
+    val extra = listOfNotNull(
+        slot.brightness?.let { "$it%" },
+        slot.effectSpeed?.takeIf { slot.action == SlotAction.CUSTOM }?.let { formatSpeed(it) },
+        slot.presetSpeed?.takeIf { slot.action == SlotAction.PRESET }?.let { "speed $it%" },
+    )
+    return if (extra.isEmpty()) base else base + " · " + extra.joinToString(" · ")
 }
 
 @Composable
@@ -464,6 +476,21 @@ private fun SlotRow(slot: ScheduleSlot, effects: List<CustomEffect>, isNow: Bool
 
 // ---------------------------------------------------------------- slot editor
 
+@Composable
+private fun SlotToggle(label: String, value: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.labelLarge)
+            Text(value, style = MaterialTheme.typography.bodySmall, color = if (on) Violet else TextLo)
+        }
+        Switch(
+            checked = on,
+            onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(checkedTrackColor = Violet, checkedThumbColor = Color.White),
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SlotEditorDialog(
@@ -481,6 +508,12 @@ private fun SlotEditorDialog(
     var effectId by remember { mutableStateOf(initial.effectId ?: effects.firstOrNull()?.id) }
     var showTime by remember { mutableStateOf(false) }
     var showColor by remember { mutableStateOf(false) }
+    var brightOn by remember { mutableStateOf(initial.brightness != null) }
+    var bright by remember { mutableIntStateOf(initial.brightness ?: 100) }
+    var espOn by remember { mutableStateOf(initial.effectSpeed != null) }
+    var esp by remember { mutableFloatStateOf(initial.effectSpeed ?: effects.firstOrNull { it.id == initial.effectId }?.speed ?: 1f) }
+    var pspOn by remember { mutableStateOf(initial.presetSpeed != null) }
+    var psp by remember { mutableIntStateOf(initial.presetSpeed ?: 50) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -550,6 +583,35 @@ private fun SlotEditorDialog(
                         onSelect = { effectId = it },
                     )
                 }
+                if (action != SlotAction.OFF) {
+                    Spacer(Modifier.height(14.dp))
+                    SlotToggle("Set brightness", if (brightOn) "$bright%" else "Keep current", brightOn) { brightOn = it }
+                    if (brightOn) {
+                        Slider(
+                            value = bright.toFloat(),
+                            onValueChange = { bright = it.roundToInt().coerceIn(1, 100) },
+                            valueRange = 1f..100f,
+                            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Violet, inactiveTrackColor = Surface3),
+                        )
+                    }
+                }
+                if (action == SlotAction.CUSTOM && effects.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    SlotToggle("Set speed", if (espOn) formatSpeed(esp) else "Effect's own", espOn) { espOn = it }
+                    if (espOn) EffectSpeedSlider(esp, onChange = { esp = it }, onRelease = {})
+                }
+                if (action == SlotAction.PRESET) {
+                    Spacer(Modifier.height(6.dp))
+                    SlotToggle("Set speed", if (pspOn) "$psp%" else "Keep current", pspOn) { pspOn = it }
+                    if (pspOn) {
+                        Slider(
+                            value = psp.toFloat(),
+                            onValueChange = { psp = it.roundToInt().coerceIn(0, 100) },
+                            valueRange = 0f..100f,
+                            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Violet, inactiveTrackColor = Surface3),
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
@@ -561,6 +623,9 @@ private fun SlotEditorDialog(
                         color = color,
                         presetCode = preset,
                         effectId = effectId,
+                        brightness = if (brightOn && action != SlotAction.OFF) bright else null,
+                        effectSpeed = if (espOn && action == SlotAction.CUSTOM) esp else null,
+                        presetSpeed = if (pspOn && action == SlotAction.PRESET) psp else null,
                     )
                 )
             }) { Text("Save") }

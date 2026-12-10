@@ -10,8 +10,10 @@ import java.util.UUID
 sealed interface Mode {
     data object Off : Mode
     data class Solid(val rgb: Int) : Mode
-    data class Preset(val code: Int) : Mode
-    data class Custom(val effectId: String) : Mode
+    /** [speed] = hardware speed 0..100 for this preset (null = the global preset speed) */
+    data class Preset(val code: Int, val speed: Int? = null) : Mode
+    /** [speed] = playback speed ×0.25..×4 (null = the effect's own speed) */
+    data class Custom(val effectId: String, val speed: Float? = null) : Mode
 }
 
 enum class SlotAction { OFF, COLOR, PRESET, CUSTOM }
@@ -27,12 +29,18 @@ data class ScheduleSlot(
     val color: Int = 0xFFB070,
     val presetCode: Int = 0x8a,
     val effectId: String? = null,
+    /** brightness 1..100 for this slot (null = leave it as it is) */
+    val brightness: Int? = null,
+    /** effect speed ×0.25..×4 (null = the effect's own speed) */
+    val effectSpeed: Float? = null,
+    /** preset speed 0..100 (null = the global preset speed) */
+    val presetSpeed: Int? = null,
 ) {
     fun toMode(): Mode = when (action) {
         SlotAction.OFF -> Mode.Off
         SlotAction.COLOR -> Mode.Solid(color)
-        SlotAction.PRESET -> Mode.Preset(presetCode)
-        SlotAction.CUSTOM -> effectId?.let { Mode.Custom(it) } ?: Mode.Off
+        SlotAction.PRESET -> Mode.Preset(presetCode, presetSpeed)
+        SlotAction.CUSTOM -> effectId?.let { Mode.Custom(it, effectSpeed) } ?: Mode.Off
     }
 
     fun toJson(): JSONObject = JSONObject().apply {
@@ -42,6 +50,9 @@ data class ScheduleSlot(
         put("color", color)
         put("preset", presetCode)
         put("effect", effectId ?: "")
+        brightness?.let { put("bright", it) }
+        effectSpeed?.let { put("espeed", it.toDouble()) }
+        presetSpeed?.let { put("pspeed", it) }
     }
 
     companion object {
@@ -52,6 +63,9 @@ data class ScheduleSlot(
             color = o.optInt("color", 0xFFB070),
             presetCode = o.optInt("preset", 0x8a),
             effectId = o.optString("effect", "").ifBlank { null },
+            brightness = if (o.has("bright")) o.getInt("bright").coerceIn(1, 100) else null,
+            effectSpeed = if (o.has("espeed")) o.getDouble("espeed").toFloat().coerceIn(0.25f, 4f) else null,
+            presetSpeed = if (o.has("pspeed")) o.getInt("pspeed").coerceIn(0, 100) else null,
         )
     }
 }
