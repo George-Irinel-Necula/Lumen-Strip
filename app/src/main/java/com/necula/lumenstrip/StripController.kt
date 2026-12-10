@@ -117,6 +117,68 @@ class StripController(
         if (mode != Mode.Off) modeBeforeOff = mode
     }
 
+    // ------------------------------------------------------- smooth transitions
+
+    private var transitionJob: Job? = null
+    @Volatile private var inTransitionEnd = false
+
+    private fun cancelTransition() {
+        transitionJob?.cancel()
+        transitionJob = null
+    }
+
+    /** What the strip is showing right now (black when off). */
+    private fun shownColor(): Int = when {
+        !power -> 0
+        engine.runningId.value != null -> engine.liveColor.value
+        activeHw != null -> com.necula.lumenstrip.ble.HwEffects.all.firstOrNull { it.code == activeHw }?.colors?.firstOrNull() ?: color
+        else -> color
+    }
+
+    /** The first color [mode] will show (black for off). */
+    private fun startColorOf(mode: Mode): Int = when (mode) {
+        Mode.Off -> 0
+        is Mode.Solid -> mode.rgb
+        is Mode.Preset -> com.necula.lumenstrip.ble.HwEffects.all.firstOrNull { it.code == mode.code }?.colors?.firstOrNull() ?: 0xFFFFFF
+        is Mode.Custom -> hub.effects.value.firstOrNull { it.id == mode.effectId }?.colors?.firstOrNull() ?: 0
+    }
+
+    /**
+     * Fade from whatever is showing into [mode] over [ms], then start it. Switching off fades
+     * down to dark first. Used by the 24h schedule.
+     */
+    fun transitionTo(mode: Mode, ms: Long) {
+        cancelTransition()
+        val from = shownColor()
+        val to = startColorOf(mode)
+        if (ms <= 0L || (from == 0 && to == 0) || destinations().isEmpty()) {
+            applyMode(mode, force = true)
+            return
+        }
+        engine.stop()
+        activeHw = null
+        clearLatest(KEY_COLOR)
+        if (!power) {
+            // coming from off: start dark, switch on, then fade up
+            latestColor(0)
+            forceOn()
+        }
+        val wheel = EffectEngine.isVivid(from) && EffectEngine.isVivid(to)
+        transitionJob = scope.launch {
+            val frame = (1000L / hub.fps.coerceIn(5, 25)).coerceAtLeast(40L)
+            val steps = (ms / frame).toInt().coerceAtLeast(1)
+            for (i in 0..steps) {
+                val t = i / steps.toFloat()
+                for (a in destinations()) hub.ble.sendLatest(a, KEY_COLOR, hub.fadeBytes(a, from, to, t, wheel))
+                delay(frame)
+            }
+            transitionJob = null
+            inTransitionEnd = true
+            try { applyMode(mode, force = true) } finally { inTransitionEnd = false }
+        }
+        currentMode = mode
+    }
+
     // -------------------------------------------------------------- control
 
     /** Turn on only if we think it's off (sending it on every color change floods the controller). */
@@ -130,6 +192,7 @@ class StripController(
     }
 
     fun setPowerState(on: Boolean) {
+        if (transitionJob?.isActive == true && !inTransitionEnd) cancelTransition()
         if (!on) {
             if (currentMode != Mode.Off) modeBeforeOff = currentMode
             power = false
@@ -145,6 +208,7 @@ class StripController(
     }
 
     fun pickColor(rgb: Int) {
+        if (transitionJob?.isActive == true && !inTransitionEnd) cancelTransition()
         engine.stop()
         activeHw = null
         color = rgb and 0xFFFFFF
@@ -173,6 +237,7 @@ class StripController(
      * gets at most one update every [LIVE_THROTTLE_MS] (the newest color wins).
      */
     fun pickColorLive(rgb: Int) {
+        if (transitionJob?.isActive == true && !inTransitionEnd) cancelTransition()
         if (engine.runningId.value != null) engine.stop()
         activeHw = null
         color = rgb and 0xFFFFFF
@@ -222,6 +287,7 @@ class StripController(
     }
 
     fun playHw(code: Int) {
+        if (transitionJob?.isActive == true && !inTransitionEnd) cancelTransition()
         engine.stop()
         clearLatest(KEY_COLOR)
         ensureOn()
@@ -256,6 +322,7 @@ class StripController(
     }
 
     fun playCustom(e: CustomEffect) {
+        if (transitionJob?.isActive == true && !inTransitionEnd) cancelTransition()
         activeHw = null
         ensureOn()
         engine.fps = hub.fps
@@ -264,6 +331,7 @@ class StripController(
     }
 
     fun stopEffect() {
+        if (transitionJob?.isActive == true && !inTransitionEnd) cancelTransition()
         engine.stop()
         clearLatest(KEY_COLOR)
         latestColor(color)

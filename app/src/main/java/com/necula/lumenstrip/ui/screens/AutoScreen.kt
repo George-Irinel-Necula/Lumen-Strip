@@ -176,6 +176,26 @@ fun AutoScreen(vm: LedController) {
                 SlotRow(slot, effects, isNow = slot.id == active?.id) { editingSlot = slot }
                 Spacer(Modifier.height(8.dp))
             }
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Fade between slots", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                Text(
+                    if (vm.scheduleFadeSec == 0) "instant" else "${vm.scheduleFadeSec} s",
+                    style = MaterialTheme.typography.labelLarge, color = Violet,
+                )
+            }
+            Slider(
+                value = vm.scheduleFadeSec.toFloat(),
+                onValueChange = { vm.setScheduleFade(it.roundToInt()) },
+                valueRange = 0f..10f,
+                steps = 9,
+                colors = sliderColors(Violet),
+            )
+            Text(
+                "When a new slot starts, the strip fades into it. Turning off fades out to dark first.",
+                style = MaterialTheme.typography.bodySmall, color = TextLo,
+            )
+            Spacer(Modifier.height(10.dp))
             OutlinedButton(
                 onClick = {
                     val start = ((now / 30) * 30 + 60) % 1440

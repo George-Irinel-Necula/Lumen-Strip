@@ -25,7 +25,29 @@ data class Calibration(
     val temp: Float = 0f,
     val tint: Float = 0f,
     val hueShift: List<Float> = NO_SHIFT,
+    /**
+     * Lowest power (0..1) at which each LED color actually starts to glow. Cheap controllers
+     * show nothing below it, which made fades pause on pure colors and then jump.
+     */
+    val lowR: Float = 0f,
+    val lowG: Float = 0f,
+    val lowB: Float = 0f,
 ) {
+    private val hasLow = lowR > 0f || lowG > 0f || lowB > 0f
+
+    /**
+     * Final step before sending: any channel that should be on is lifted out of the dead zone
+     * (0 stays off, full stays full). Done after blending so fades never sit in the dead zone.
+     */
+    fun lift(c: Int): Int {
+        if (!hasLow) return c
+        fun ch(v: Int, low: Float): Int {
+            if (v <= 0 || low <= 0f) return v
+            val x = v / 255f
+            return ((low + x * (1f - low)) * 255f).roundToInt().coerceIn(1, 255)
+        }
+        return (ch((c shr 16) and 0xff, lowR) shl 16) or (ch((c shr 8) and 0xff, lowG) shl 8) or ch(c and 0xff, lowB)
+    }
     private val hasShift = hueShift.any { it != 0f }
 
     /**
@@ -115,12 +137,13 @@ data class Calibration(
         return if (h < 0) h + 360f else h
     }
 
-    val isDefault: Boolean get() = r == 1f && g == 1f && b == 1f && gamma == 1f && !hasShift
+    val isDefault: Boolean get() = r == 1f && g == 1f && b == 1f && gamma == 1f && !hasShift && !hasLow
 
     fun toJson(): String = JSONObject()
         .put("r", r.toDouble()).put("g", g.toDouble()).put("b", b.toDouble())
         .put("gamma", gamma.toDouble()).put("temp", temp.toDouble()).put("tint", tint.toDouble())
         .put("shift", JSONArray().also { a -> hueShift.forEach { a.put(it.toDouble()) } })
+        .put("lowR", lowR.toDouble()).put("lowG", lowG.toDouble()).put("lowB", lowB.toDouble())
         .toString()
 
     companion object {
@@ -143,6 +166,7 @@ data class Calibration(
                 o.optDouble("b", 1.0).toFloat(), o.optDouble("gamma", 1.0).toFloat(),
                 o.optDouble("temp", 0.0).toFloat(), o.optDouble("tint", 0.0).toFloat(),
                 fix,
+                o.optDouble("lowR", 0.0).toFloat(), o.optDouble("lowG", 0.0).toFloat(), o.optDouble("lowB", 0.0).toFloat(),
             )
         }.getOrDefault(Calibration())
 

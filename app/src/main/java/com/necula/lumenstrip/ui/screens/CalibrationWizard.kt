@@ -96,8 +96,12 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
     val shift = remember { mutableStateListOf<Float>().apply { addAll(start.hueShift) } }
     var anchor by remember { mutableIntStateOf(9) } // start on Violet
     var noLight by remember { mutableStateOf(false) }
+    var lowR by remember { mutableFloatStateOf(start.lowR) }
+    var lowG by remember { mutableFloatStateOf(start.lowG) }
+    var lowB by remember { mutableFloatStateOf(start.lowB) }
+    var lowFocus by remember { mutableIntStateOf(0) } // 0 = red, 1 = green, 2 = blue
 
-    fun cal() = Calibration(gr, gg, gb, gamma, temp, tint, shift.toList())
+    fun cal() = Calibration(gr, gg, gb, gamma, temp, tint, shift.toList(), lowR, lowG, lowB)
     fun nudge(dTemp: Float, dTint: Float) {
         temp = (temp + dTemp).coerceIn(-1f, 1f)
         tint = (tint + dTint).coerceIn(-1f, 1f)
@@ -106,13 +110,19 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
     LaunchedEffect(Unit) { vm.beginCalibration(address) }
 
     // keep the strip showing whatever the current step is testing
-    LaunchedEffect(step, seen.size, gr, gg, gb, gamma, testIdx, order, anchor, shift.toList()) {
+    LaunchedEffect(step, seen.size, gr, gg, gb, gamma, testIdx, order, anchor, shift.toList(), lowR, lowG, lowB, lowFocus) {
         when (step) {
             1 -> vm.previewOn(address, 0xFF0000, ColorOrder.RGB, null)   // raw slot 1
             2 -> vm.previewOn(address, 0x00FF00, ColorOrder.RGB, null)   // raw slot 2
             3 -> vm.previewOn(address, 0xFFFFFF, order, Calibration(gr, gg, gb, 1f))
             4 -> vm.previewOn(address, TEST_COLORS[testIdx].second, order, cal())
             5 -> vm.previewOn(address, anchorColor(anchor), order, cal())
+            6 -> {
+                // only the focused color, raw, at the chosen level
+                val level = ((when (lowFocus) { 0 -> lowR; 1 -> lowG; else -> lowB }) * 255f).toInt().coerceIn(0, 255)
+                val rgb = when (lowFocus) { 0 -> level shl 16; 1 -> level shl 8; else -> level }
+                vm.previewOn(address, rgb, order, null)
+            }
             else -> Unit
         }
     }
@@ -154,10 +164,10 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                 Text("Calibrate", style = MaterialTheme.typography.titleLarge)
                 Text(name, style = MaterialTheme.typography.bodySmall, color = TextLo)
             }
-            if (step in 1..5) {
+            if (step in 1..6) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(end = 16.dp)) {
                     val idx = if (step <= 2) 0 else step - 2
-                    repeat(4) { i ->
+                    repeat(5) { i ->
                         Box(Modifier.size(width = if (i == idx) 18.dp else 6.dp, height = 6.dp).clip(CircleShape)
                             .background(if (i <= idx) Violet else Surface3))
                     }
@@ -185,6 +195,10 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                         Spacer(Modifier.height(16.dp))
                         OutlinedButton(onClick = { step = 5 }, modifier = Modifier.fillMaxWidth()) {
                             Text("Just fine-tune individual colors")
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(onClick = { step = 6 }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Just set dim levels (smoother fades)")
                         }
                         TextButton(onClick = { vm.resetCalibration(address); close() }) {
                             Text(
@@ -347,6 +361,52 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                         value = shift[anchor],
                     ) { shift[anchor] = it }
                 }
+                6 -> {
+                    Title("Step 5 · Dim levels")
+                    Body(
+                        "Cheap controllers don't light the LEDs at all below a certain level, which makes fades pause on pure colors and then jump. " +
+                            "For each color: tap it, then slide up from zero until the strip just starts to glow."
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Tip("Look at the LEDs themselves in a dim room. The very first faint glow is what you're after.")
+                    Spacer(Modifier.height(8.dp))
+                    listOf(
+                        Triple("Red", Color(0xFFFF4D4D), 0),
+                        Triple("Green", Color(0xFF3DDC84), 1),
+                        Triple("Blue", Color(0xFF4D7CFF), 2),
+                    ).forEach { (label, tintC, idx) ->
+                        val value = when (idx) { 0 -> lowR; 1 -> lowG; else -> lowB }
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (lowFocus == idx) Surface2 else Surface1)
+                                .clickable { lowFocus = idx }
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(12.dp).clip(CircleShape).background(tintC))
+                                Spacer(Modifier.width(10.dp))
+                                Text(label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                                Text(
+                                    "${(value * 100).toInt()}%",
+                                    style = MaterialTheme.typography.labelLarge, color = TextLo, fontFamily = FontFamily.Monospace,
+                                )
+                            }
+                            Slider(
+                                value = value,
+                                onValueChange = { v ->
+                                    lowFocus = idx
+                                    when (idx) { 0 -> lowR = v; 1 -> lowG = v; else -> lowB = v }
+                                },
+                                valueRange = 0f..0.35f,
+                                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = tintC, inactiveTrackColor = Surface3),
+                            )
+                        }
+                    }
+                    Body("Typical values are 5–20%. Leave a color at 0% if it glows right from the start.")
+                }
                 else -> {
                     Title("All set")
                     Body("Colors, fades and the schedule on $name now match the app. Built-in presets are generated by the controller itself, so calibration doesn't change those.")
@@ -380,7 +440,7 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                 1, 2 -> OutlinedButton(onClick = { seen.clear(); step = 3 }, modifier = Modifier.fillMaxWidth()) {
                     Text("Skip, keep current wiring ($order)")
                 }
-                3, 4, 5 -> {
+                3, 4, 5, 6 -> {
                     OutlinedButton(onClick = { if (step == 3) { seen.clear(); step = 1 } else step-- }, modifier = Modifier.weight(1f)) { Text("Back") }
                     Button(onClick = { step++ }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Violet)) { Text("Next") }
                 }

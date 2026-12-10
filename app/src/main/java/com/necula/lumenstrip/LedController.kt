@@ -245,8 +245,10 @@ class LedController(private val app: Application, private val scope: CoroutineSc
     }
 
     /** Final bytes for a color on one strip: calibration + wiring order + protocol. */
-    fun colorBytes(address: String, rgb: Int): ByteArray =
-        LedProtocol.color(calibrationFor(address).apply(rgb), variantFor(address), colorOrderFor(address))
+    fun colorBytes(address: String, rgb: Int): ByteArray {
+        val cal = calibrationFor(address)
+        return LedProtocol.color(cal.lift(cal.apply(rgb)), variantFor(address), colorOrderFor(address))
+    }
 
     /** Wiring order stays per strip; the tint goes to the owner, so linked strips share it. */
     /**
@@ -274,7 +276,7 @@ class LedController(private val app: Application, private val scope: CoroutineSc
             }
         }
         val u = com.necula.lumenstrip.effects.Perceptual.remap(table, t)
-        return LedProtocol.color(path(u), variantFor(address), colorOrderFor(address))
+        return LedProtocol.color(cal.lift(path(u)), variantFor(address), colorOrderFor(address))
     }
 
     private data class PaceKey(val cal: Calibration, val from: Int, val to: Int, val wheel: Boolean)
@@ -318,7 +320,7 @@ class LedController(private val app: Application, private val scope: CoroutineSc
 
     /** Show a test color on one strip with an explicit order/calibration (null = raw). */
     fun previewOn(address: String, rgb: Int, order: ColorOrder, cal: Calibration?) {
-        val out = cal?.apply(rgb) ?: rgb
+        val out = cal?.let { it.lift(it.apply(rgb)) } ?: rgb
         ble.sendLatest(address, StripController.KEY_COLOR, LedProtocol.color(out, variantFor(address), order))
     }
 
@@ -339,6 +341,14 @@ class LedController(private val app: Application, private val scope: CoroutineSc
         private set
     var scheduleEnabled by mutableStateOf(prefs.getBoolean("sched_on", false))
         private set
+    /** seconds the schedule takes to fade from one slot into the next (0 = instant) */
+    var scheduleFadeSec by mutableIntStateOf(prefs.getInt("sched_fade", 3))
+        private set
+
+    fun setScheduleFade(sec: Int) {
+        scheduleFadeSec = sec.coerceIn(0, 10)
+        prefs.edit().putInt("sched_fade", scheduleFadeSec).apply()
+    }
     private val _slots = MutableStateFlow(
         scheduleStore.load(_effects.value.firstOrNull { it.name == "Ocean" }?.id ?: _effects.value.firstOrNull()?.id)
     )
@@ -477,7 +487,7 @@ class LedController(private val app: Application, private val scope: CoroutineSc
         lastSlotId = slot.id
         val mode = slot.toMode()
         activeTargets().forEach { t ->
-            if (away) t.planMode(mode) else t.applyMode(mode, force = true)
+            if (away) t.planMode(mode) else t.transitionTo(mode, scheduleFadeSec * 1000L)
         }
     }
 
