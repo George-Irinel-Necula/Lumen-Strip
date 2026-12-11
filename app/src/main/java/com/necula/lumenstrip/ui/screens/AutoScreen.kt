@@ -99,6 +99,9 @@ import com.necula.lumenstrip.ui.theme.Surface3
 import com.necula.lumenstrip.ui.theme.TextLo
 import com.necula.lumenstrip.ui.theme.Violet
 import kotlinx.coroutines.delay
+import com.necula.lumenstrip.ui.theme.TextHi
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.animation.AnimatedVisibility
 import kotlin.math.roundToInt
 import com.necula.lumenstrip.ui.components.EffectSpeedSlider
 import com.necula.lumenstrip.ui.components.formatSpeed
@@ -145,6 +148,57 @@ fun AutoScreen(vm: LedController) {
             checked = vm.scheduleEnabled,
             onChecked = { vm.setSchedule(it) },
         ) {
+            // Surprise me sits above the slot list so the list changing doesn't move the switch
+            val favCount = effects.count { it.favorite }
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                    .background(if (vm.surpriseEnabled) com.necula.lumenstrip.ui.theme.VioletSoft else Surface2)
+                    .padding(12.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Shuffle, null, tint = if (vm.surpriseEnabled) Violet else TextLo, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Surprise me", style = MaterialTheme.typography.titleSmall)
+                            InfoButton(Help.SURPRISE)
+                        }
+                        Text(
+                            when {
+                                favCount == 0 && !vm.surpriseEnabled -> "Tap the heart on effects in Studio first."
+                                vm.surpriseEnabled -> "On: random favorites in every slot except off, new picks daily. Off = your schedule back."
+                                else -> "Fills every slot except off with random favorites ($favCount), new ones every day. Your schedule is kept."
+                            },
+                            style = MaterialTheme.typography.bodySmall, color = TextLo,
+                        )
+                    }
+                    Switch(
+                        checked = vm.surpriseEnabled,
+                        onCheckedChange = { on -> if (!on || favCount > 0) vm.setSurprise(on) },
+                        colors = lumenSwitchColors(),
+                    )
+                }
+                AnimatedVisibility(visible = vm.surpriseEnabled) {
+                    Column {
+                        Spacer(Modifier.height(10.dp))
+                        Text("New picks", style = MaterialTheme.typography.labelLarge)
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(0 to "Once a day", 4 to "Every 4 h", 5 to "5 h", 6 to "6 h").forEach { (m, label) ->
+                                val sel = vm.surpriseEveryH == m
+                                Text(
+                                    label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (sel) Color.White else TextLo,
+                                    modifier = Modifier.clip(RoundedCornerShape(50)).background(if (sel) Violet else Surface1)
+                                        .clickable { vm.setSurpriseEvery(m) }.padding(horizontal = 12.dp, vertical = 7.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
             Timeline(slots, effects, now)
             Spacer(Modifier.height(14.dp))
             val active = if (slots.isEmpty()) null else (slots.lastOrNull { it.startMin <= now } ?: slots.last())
@@ -174,43 +228,6 @@ fun AutoScreen(vm: LedController) {
                 style = MaterialTheme.typography.bodySmall, color = TextLo,
             )
             Spacer(Modifier.height(14.dp))
-            val favCount = effects.count { it.favorite }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Surprise me", style = MaterialTheme.typography.titleSmall)
-                        InfoButton(Help.SURPRISE)
-                    }
-                    Text(
-                        if (favCount == 0) "Tap the heart on effects in Studio first."
-                        else "Your schedule is saved. Each day, effect and preset slots get a random favorite ($favCount to pick from); off and color slots stay. Turn it off to get your schedule back.",
-                        style = MaterialTheme.typography.bodySmall, color = TextLo,
-                    )
-                }
-                Switch(
-                    checked = vm.surpriseEnabled,
-                    onCheckedChange = { vm.setSurprise(it) },
-                    enabled = favCount > 0 || vm.surpriseEnabled,
-                    colors = SwitchDefaults.colors(checkedTrackColor = Violet, checkedThumbColor = Color.White),
-                )
-            }
-            if (vm.surpriseEnabled) {
-                Spacer(Modifier.height(8.dp))
-                Text("New picks", style = MaterialTheme.typography.labelLarge)
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(0 to "Once a day", 4 to "Every 4 h", 5 to "5 h", 6 to "6 h").forEach { (m, label) ->
-                        val sel = vm.surpriseEveryH == m
-                        Text(
-                            label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (sel) Color.White else TextLo,
-                            modifier = Modifier.clip(RoundedCornerShape(50)).background(if (sel) Violet else Surface2)
-                                .clickable { vm.setSurpriseEvery(m) }.padding(horizontal = 12.dp, vertical = 7.dp),
-                        )
-                    }
-                }
-            }
             Spacer(Modifier.height(10.dp))
             OutlinedButton(
                 onClick = {
@@ -275,7 +292,7 @@ fun AutoScreen(vm: LedController) {
             icon = Icons.Rounded.BluetoothDisabled,
             title = "Bluetooth-off color",
             info = Help.BT_OFF,
-            subtitle = "When you turn Bluetooth off, the strip switches to this color",
+            subtitle = "Turning Bluetooth off switches the strip to this color",
             checked = vm.btOffEnabled,
             onChecked = { vm.setBtOff(it) },
         ) {
@@ -297,38 +314,27 @@ fun AutoScreen(vm: LedController) {
                 Text(vm.btOffColor.toHex(), fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
                 Text("Change", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
             }
-            Text(
-                "Sent in the moment Bluetooth shuts down. Works most of the time, but Android doesn't guarantee that window.",
-                style = MaterialTheme.typography.bodySmall, color = TextLo,
-                modifier = Modifier.padding(top = 8.dp),
-            )
             val watcherOn = com.necula.lumenstrip.service.BtToggleWatcher.isEnabled(context)
-            Text(
-                if (watcherOn) "Toggle helper is on: tapping the normal Bluetooth toggle switches the lights first."
-                else "Your phone blocks Bluetooth messages once Bluetooth starts turning off. To keep using the normal Bluetooth toggle, turn on the toggle helper (Accessibility). It only reacts to taps on Bluetooth.",
-                style = MaterialTheme.typography.bodySmall, color = if (watcherOn) Violet else TextLo,
-                modifier = Modifier.padding(top = 6.dp),
-            )
+            Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(if (watcherOn) Ok else com.necula.lumenstrip.ui.theme.Warning))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (watcherOn) "Toggle helper on, you're set" else "Needs the toggle helper (Accessibility)",
+                    style = MaterialTheme.typography.bodySmall, color = if (watcherOn) TextHi else TextLo,
+                )
+            }
             if (!watcherOn) {
                 OutlinedButton(
                     onClick = { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
                     modifier = Modifier.padding(top = 6.dp),
                 ) { Text("Turn on toggle helper") }
             }
-            Text(
-                "Or switch the lights first with \"Lights & BT off\": the button below, a Quick Settings tile, or long-press the app icon.",
-                style = MaterialTheme.typography.bodySmall, color = TextLo,
-                modifier = Modifier.padding(top = 6.dp),
-            )
-            Button(
-                onClick = { context.startActivity(android.content.Intent(context, com.necula.lumenstrip.service.BtOffActivity::class.java)) },
-                colors = ButtonDefaults.buttonColors(containerColor = Violet),
-                modifier = Modifier.padding(top = 8.dp),
-            ) { Text("Lights & BT off") }
-            TextButton(onClick = { vm.testBtOffColor() }) { Text("Test (without turning Bluetooth off)") }
         }
 
         SectionHeader("App & battery")
+        com.necula.lumenstrip.ui.components.SectionCard("Battery") {
+            com.necula.lumenstrip.ui.components.BatteryUsage()
+        }
         // ---------------------------------------------------------- background
         ToggleCard(
             icon = Icons.Rounded.BatteryChargingFull,
@@ -407,7 +413,7 @@ fun AutoScreen(vm: LedController) {
                 Switch(
                     checked = vm.screenSaver,
                     onCheckedChange = { vm.setScreenSaverOn(it) },
-                    colors = SwitchDefaults.colors(checkedTrackColor = Violet, checkedThumbColor = Color.White),
+                    colors = lumenSwitchColors(),
                 )
             }
         }
@@ -515,7 +521,7 @@ private fun ToggleCard(
             Switch(
                 checked = checked,
                 onCheckedChange = onChecked,
-                colors = SwitchDefaults.colors(checkedTrackColor = Violet, checkedThumbColor = Color.White),
+                colors = lumenSwitchColors(),
             )
         }
         Spacer(Modifier.height(16.dp))
@@ -625,7 +631,7 @@ private fun SlotToggle(label: String, value: String, on: Boolean, onChange: (Boo
         Switch(
             checked = on,
             onCheckedChange = onChange,
-            colors = SwitchDefaults.colors(checkedTrackColor = Violet, checkedThumbColor = Color.White),
+            colors = lumenSwitchColors(),
         )
     }
 }
@@ -829,3 +835,10 @@ private fun ChoiceList(items: List<Triple<String, String, List<Int>>>, selected:
         }
     }
 }
+
+/** Violet Night switch: violet + white when on, quiet grey when off. */
+@Composable
+fun lumenSwitchColors() = SwitchDefaults.colors(
+    checkedTrackColor = Violet, checkedThumbColor = Color.White, checkedBorderColor = Violet,
+    uncheckedTrackColor = Surface3, uncheckedThumbColor = TextLo, uncheckedBorderColor = Surface3,
+)

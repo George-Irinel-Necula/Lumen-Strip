@@ -106,7 +106,7 @@ class EffectEngine(
         }
         var i = 0
         while (true) {
-            val step = (lengths[i % cols.size] / speed.coerceIn(0.25f, 4f)).toLong().coerceAtLeast(60L)
+            val step = (lengths[i % cols.size] / (speed.coerceIn(0.25f, 4f) * globalScale.coerceIn(0.25f, 2f))).toLong().coerceAtLeast(60L)
             val from = cols[i % cols.size]
             val to = cols[(i + 1) % cols.size]
             when (e.transition) {
@@ -155,6 +155,9 @@ class EffectEngine(
     }
 
     companion object {
+        /** app-wide speed for every effect (the "Speed of all effects" slider in Studio) */
+        @Volatile var globalScale: Float = 0.7f
+
         private const val FRAME_MS = 40L
 
         private fun hsv(c: Int): FloatArray {

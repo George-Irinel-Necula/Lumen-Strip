@@ -39,15 +39,8 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
 
-        <activity
-            android:name=".service.BtOffActivity"
-            android:exported="true"
-            android:excludeFromRecents="true"
-            android:taskAffinity=""
-            android:theme="@style/Theme.Lumen.Overlay" />
 
         <service
             android:name=".service.BtToggleWatcher"
@@ -60,16 +53,6 @@
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/bt_toggle_watcher" />
         </service>
 
-        <service
-            android:name=".service.BtOffTile"
-            android:exported="true"
-            android:icon="@drawable/ic_stat_lumen"
-            android:label="@string/bt_off_short"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
 
         <service
             android:name=".service.LumenService"

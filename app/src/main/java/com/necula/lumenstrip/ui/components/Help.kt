@@ -46,14 +46,14 @@ enum class Help(val title: String, val text: String) {
     SLOT_FADE("Fade between slots",
         "How long the strip takes to blend into the next slot. 0 switches instantly. Turning off fades to dark first."),
     SURPRISE("Surprise me",
-        "Your own schedule is saved, then every day the app makes a surprise copy of it: each effect or preset slot gets a random one of your favorite effects (tap the heart in Studio to add favorites). Off slots still turn the lights off and color slots stay as they are.\n\n" +
+        "Your own schedule is saved, then every day the app makes a surprise copy of it: every slot except \"off\" gets a random one of your favorite effects, colors included (tap the heart in Studio to add favorites). Off slots still turn the lights off.\n\n" +
             "\"New picks\" can also swap to another favorite every 4, 5 or 6 hours inside a long slot. Turn Surprise me off to get your own schedule back exactly as it was."),
     PRESENCE("Off when I leave",
         "Your phone measures how strong the strips' signal is. When it gets weak (you walked away with your phone), the lights turn off, and they come back on when you return.\n\n" +
             "If they turn off while you're still in the room, move the slider to a weaker signal (more negative number)."),
     BT_OFF("Bluetooth-off color",
-        "When you turn Bluetooth off, the strip can't hear the app anymore, so it would stay on whatever it was showing. This switches it to a color you pick right before Bluetooth goes off.\n\n" +
-            "Your phone blocks Bluetooth messages the moment it starts turning off, so turn on the toggle helper: it notices your tap on the Bluetooth tile and sends the color first."),
+        "Once Bluetooth is off the strip can't hear the app, so it would stay on whatever it was showing. This switches it to your color right before.\n\n" +
+            "Needs the toggle helper (Accessibility): it spots your tap on the Bluetooth tile and sends the color first. It only reacts to that tile."),
     BACKGROUND("Background mode",
         "Keeps the app running when it's closed, so effects, the schedule and auto-off keep working. Android shows a small notification while it's on.\n\n" +
             "Your phone may still close it to save battery, so allow battery and background activity with the two buttons."),

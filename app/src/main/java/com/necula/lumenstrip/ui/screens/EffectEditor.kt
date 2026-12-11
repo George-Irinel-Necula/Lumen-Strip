@@ -344,7 +344,7 @@ fun EffectEditor(initial: CustomEffect, isNew: Boolean, vm: LedController, onClo
                         perColor = it
                         if (it) for (k in lengths.indices) lengths[k] = stepMs
                     },
-                    colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = Violet, checkedThumbColor = Color.White),
+                    colors = lumenSwitchColors(),
                 )
             }
             Spacer(Modifier.height(8.dp))
@@ -384,7 +384,7 @@ fun EffectEditor(initial: CustomEffect, isNew: Boolean, vm: LedController, onClo
                         androidx.compose.material3.Switch(
                             checked = evenPace,
                             onCheckedChange = { evenPace = it },
-                            colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = Violet, checkedThumbColor = Color.White),
+                            colors = lumenSwitchColors(),
                         )
                     }
                 }
@@ -493,7 +493,8 @@ fun ColorPickerDialog(
     var h by remember { mutableFloatStateOf(hsv0[0]) }
     var s by remember { mutableFloatStateOf(hsv0[1]) }
     var v by remember { mutableFloatStateOf(hsv0[2].coerceAtLeast(0.05f)) }
-    var sliders by remember { mutableStateOf(false) }
+    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as com.necula.lumenstrip.LumenApplication
+    val sliders = app.controller.pickerSliders
     val rgb = hsvToRgb(h, s, v)
 
     fun setFromRgb(c: Int) {
@@ -514,7 +515,7 @@ fun ColorPickerDialog(
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Pick a color", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                com.necula.lumenstrip.ui.components.PickerModeToggle(sliders = sliders, onChange = { sliders = it })
+                com.necula.lumenstrip.ui.components.PickerModeToggle(sliders = sliders, onChange = { app.controller.choosePickerSliders(it) })
             }
             Spacer(Modifier.height(16.dp))
             if (!sliders) {

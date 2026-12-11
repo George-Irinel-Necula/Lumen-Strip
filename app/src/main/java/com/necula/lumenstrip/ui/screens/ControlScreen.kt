@@ -208,7 +208,7 @@ fun ControlScreen(vm: LedController) {
             }
         }
 
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(16.dp))
 
         SectionCard("Brightness", trailing = {
             Text("${vm.brightness}%", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
@@ -233,28 +233,8 @@ fun ControlScreen(vm: LedController) {
 
         Spacer(Modifier.height(14.dp))
 
-        SectionCard("Quick colors") {
-            QUICK.chunked(6).forEachIndexed { rowIdx, row ->
-                if (rowIdx > 0) Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    row.forEach { c ->
-                        Swatch(
-                            rgb = c,
-                            selected = running == null && vm.activeHw == null && vm.color == c,
-                            modifier = Modifier.weight(1f),
-                            onTap = {
-                                val hsv = rgbToHsv(c); hue = hsv[0]; sat = hsv[1]
-                                vm.pickColor(c); vm.commitColor()
-                            },
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(14.dp))
-
-        SectionCard("Favorites", trailing = {
+        // one card for quick colors + your saved ones
+        SectionCard("Colors", trailing = {
             if (vm.favorites.isNotEmpty()) {
                 Row(
                     Modifier
@@ -278,6 +258,27 @@ fun ControlScreen(vm: LedController) {
                 }
             }
         }) {
+            if (!deleting) {
+                QUICK.chunked(6).forEachIndexed { rowIdx, row ->
+                    if (rowIdx > 0) Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        row.forEach { c ->
+                            Swatch(
+                                rgb = c,
+                                selected = running == null && vm.activeHw == null && vm.color == c,
+                                modifier = Modifier.weight(1f),
+                                onTap = {
+                                    val hsv = rgbToHsv(c); hue = hsv[0]; sat = hsv[1]
+                                    vm.pickColor(c); vm.commitColor()
+                                },
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+            Text("Favorites", style = MaterialTheme.typography.labelLarge, color = TextLo)
+            Spacer(Modifier.height(8.dp))
             if (deleting) {
                 Text("Tap the colors you want to delete", style = MaterialTheme.typography.bodySmall, color = TextLo)
                 Spacer(Modifier.height(10.dp))

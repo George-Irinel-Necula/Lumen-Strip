@@ -98,8 +98,8 @@ private data class Tab(val label: String, val icon: ImageVector)
 
 private val TABS = listOf(
     Tab("Color", Icons.Rounded.Palette),
-    Tab("Presets", Icons.Rounded.Tune),
     Tab("Studio", Icons.Rounded.AutoAwesome),
+    Tab("Presets", Icons.Rounded.Tune),
     Tab("Auto", Icons.Rounded.Schedule),
 )
 
@@ -197,7 +197,7 @@ fun LumenApp(vm: LedController = (LocalContext.current.applicationContext as Lum
             }
         },
         floatingActionButton = {
-            if (tab == 2) {
+            if (tab == 1) {
                 ExtendedFloatingActionButton(
                     onClick = {
                         editingIsNew = true
@@ -220,11 +220,11 @@ fun LumenApp(vm: LedController = (LocalContext.current.applicationContext as Lum
             ) { t ->
                 when (t) {
                     0 -> ControlScreen(vm)
-                    1 -> PresetsScreen(vm)
-                    2 -> StudioScreen(vm, onEdit = {
+                    1 -> StudioScreen(vm, onEdit = {
                         editingIsNew = false
                         editing = it
                     })
+                    2 -> PresetsScreen(vm)
                     else -> AutoScreen(vm)
                 }
             }

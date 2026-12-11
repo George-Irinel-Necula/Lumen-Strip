@@ -9,6 +9,7 @@ class LumenApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         DebugLog.init(this)
+        BatteryLog.init(this)
     }
 
     /** One controller for the whole process: UI and background service share it. */

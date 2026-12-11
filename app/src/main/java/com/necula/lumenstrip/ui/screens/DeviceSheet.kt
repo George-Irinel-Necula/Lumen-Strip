@@ -217,7 +217,7 @@ fun DeviceSheet(vm: LedController, onDismiss: () -> Unit, onCalibrate: (String) 
                         Switch(
                             checked = vm.linked,
                             onCheckedChange = { vm.setLinkedMode(it) },
-                            colors = SwitchDefaults.colors(checkedTrackColor = Violet, checkedThumbColor = Color.White),
+                            colors = lumenSwitchColors(),
                         )
                     }
                     if (vm.linked) {

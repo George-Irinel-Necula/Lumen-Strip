@@ -63,6 +63,19 @@ class LedController(private val app: Application, private val scope: CoroutineSc
     var pickerSliders by mutableStateOf(prefs.getBoolean("picker_sliders", false))
         private set
 
+    /** Global speed for all custom effects (1 = as designed). Default is a bit slower. */
+    var effectSpeedScale by mutableFloatStateOf(prefs.getFloat("effect_speed_scale", 0.7f))
+        private set
+
+    fun setEffectSpeedScaleLive(v: Float) {
+        effectSpeedScale = (Math.round(v * 20f) / 20f).coerceIn(0.25f, 2f)
+        com.necula.lumenstrip.effects.EffectEngine.globalScale = effectSpeedScale
+    }
+
+    fun commitEffectSpeedScale() {
+        prefs.edit().putFloat("effect_speed_scale", effectSpeedScale).apply()
+    }
+
     fun choosePickerSliders(on: Boolean) {
         pickerSliders = on
         prefs.edit().putBoolean("picker_sliders", on).apply()
@@ -209,9 +222,8 @@ class LedController(private val app: Application, private val scope: CoroutineSc
         return pool.random().also { surpriseLastId = it.id }
     }
 
-    private fun isSurpriseSlot(s: ScheduleSlot) =
-        s.action == com.necula.lumenstrip.automation.SlotAction.CUSTOM ||
-            s.action == com.necula.lumenstrip.automation.SlotAction.PRESET
+    /** everything except "off" gets a surprise effect (colors too) */
+    private fun isSurpriseSlot(s: ScheduleSlot) = s.action != com.necula.lumenstrip.automation.SlotAction.OFF
 
     /** your own schedule, saved while Surprise me is on */
     private fun savedSchedule(): List<ScheduleSlot>? = prefs.getString("surprise_backup", null)?.let { raw ->
@@ -620,6 +632,7 @@ class LedController(private val app: Application, private val scope: CoroutineSc
             app, screenReceiver, IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON) },
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
+        com.necula.lumenstrip.effects.EffectEngine.globalScale = effectSpeedScale
         scope.launch { ble.connectedEvents.collect { onStripConnected(it) } }
         scope.launch { ble.disconnectedEvents.collect { onStripDisconnected(it) } }
         scope.launch { ble.rssi.collect { r -> if (r != null) onRssi(r) } }
@@ -627,6 +640,7 @@ class LedController(private val app: Application, private val scope: CoroutineSc
             while (true) {
                 tickSchedule()
                 tickSurprise()
+                BatteryLog.tick(app)
                 delay(15_000)
             }
         }
@@ -817,28 +831,6 @@ class LedController(private val app: Application, private val scope: CoroutineSc
         }
     }
 
-    /**
-     * "Lights & Bluetooth off" shortcut: sends the Bluetooth-off color while Bluetooth still
-     * works (Android may refuse writes once it starts shutting down). Connects first if needed.
-     * Returns how many strips got it.
-     */
-    suspend fun sendBtOffColorBeforeShutdown(): Int {
-        btLogBegin("Lights & BT off shortcut")
-        if (!ble.isBluetoothOn) { btLog("Bluetooth is already off"); return 0 }
-        if (ble.connectedAddresses().isEmpty() && ble.hasPermissions()) {
-            btLog("no strip connected, connecting…")
-            ble.connectSaved()
-        }
-        val want = ble.saved.value.size
-        val deadline = android.os.SystemClock.uptimeMillis() + 5_000
-        while (ble.connectedAddresses().size < want && android.os.SystemClock.uptimeMillis() < deadline) delay(100)
-        val addrs = ble.connectedAddresses()
-        btLog("${addrs.size}/$want strip(s) connected")
-        if (addrs.isEmpty()) return 0
-        withContext(kotlinx.coroutines.Dispatchers.IO) { pushBtOffColor(addrs) }
-        return addrs.size
-    }
-
     private var toggleCheckJob: Job? = null
 
     /**
@@ -875,7 +867,7 @@ class LedController(private val app: Application, private val scope: CoroutineSc
         }
     }
 
-    /** The shortcut was cancelled (Bluetooth stays on): go back to what was playing. */
+    /** The tap didn't turn Bluetooth off: go back to what was playing. */
     fun cancelBtOffShortcut() {
         btLog("Bluetooth stayed on, restoring")
         ble.frozen = false
@@ -896,17 +888,6 @@ class LedController(private val app: Application, private val scope: CoroutineSc
         addrs.forEach { a ->
             btLog("${ble.displayName(a)}: color again " + if (ble.sendUrgent(a, colorBytes(a, btOffColor), timeoutMs)) "sent" else "FAILED")
         }
-    }
-
-    /** Runs the exact same sending as Bluetooth-off, without turning Bluetooth off. */
-    fun testBtOffColor() {
-        btLogBegin("Test")
-        val addrs = ble.connectedAddresses()
-        btLog("${addrs.size} strip(s) connected")
-        if (addrs.isEmpty()) return
-        pushBtOffColor(addrs)
-        ble.frozen = false
-        activeTargets().forEach { it.currentMode = com.necula.lumenstrip.automation.Mode.Solid(btOffColor) }
     }
 
     private fun onBluetoothOn() {

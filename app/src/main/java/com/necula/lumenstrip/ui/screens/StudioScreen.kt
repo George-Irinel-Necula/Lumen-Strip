@@ -133,6 +133,32 @@ fun StudioScreen(vm: LedController, onEdit: (CustomEffect) -> Unit) {
                 )
             }
             surpriseMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = TextLo, modifier = Modifier.padding(top = 4.dp)) }
+            Spacer(Modifier.height(8.dp))
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Surface1)
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Speed of all effects", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                    Text(
+                        com.necula.lumenstrip.ui.components.formatSpeed(vm.effectSpeedScale),
+                        style = MaterialTheme.typography.labelLarge, color = Violet,
+                    )
+                }
+                androidx.compose.material3.Slider(
+                    value = vm.effectSpeedScale,
+                    onValueChange = { vm.setEffectSpeedScaleLive(it) },
+                    onValueChangeFinished = { vm.commitEffectSpeedScale() },
+                    valueRange = 0.25f..2f,
+                    colors = androidx.compose.material3.SliderDefaults.colors(
+                        thumbColor = Color.White, activeTrackColor = Violet, inactiveTrackColor = Surface3,
+                    ),
+                )
+                Row {
+                    Text("Slower", style = MaterialTheme.typography.labelSmall, color = TextLo, modifier = Modifier.weight(1f))
+                    Text("Faster", style = MaterialTheme.typography.labelSmall, color = TextLo)
+                }
+            }
             if (seriesList.isNotEmpty()) {
                 Spacer(Modifier.height(6.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -2,6 +2,5 @@
     <string name="app_name">NeoLumen</string>
     <string name="bt_watch_label">NeoLumen: Bluetooth-off color</string>
     <string name="bt_watch_desc">Notices when you tap the Bluetooth toggle and switches your LED strips to the Bluetooth-off color before Bluetooth turns off. It only listens to the notification bar (System UI), only reacts to the Bluetooth tile, and doesn\'t store or send anything.</string>
-    <string name="bt_off_short">Lights &amp; BT off</string>
     <string name="bt_off_long">Lights to BT-off color, then Bluetooth off</string>
 </resources>
