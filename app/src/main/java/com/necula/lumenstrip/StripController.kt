@@ -102,8 +102,10 @@ class StripController(
                 mode.speed?.let { s -> latest(KEY_SPEED) { v -> LedProtocol.speed(s, v) } }
             }
             is Mode.Custom -> {
-                val e = hub.effects.value.firstOrNull { it.id == mode.effectId }
+                val e = hub.findEffect(mode.effectId)
                 when {
+                    // an old song's theme that's gone: keep the light on in the last color
+                    e == null && mode.effectId.startsWith("music-") -> pickColor(color)
                     e == null -> setPowerState(false)
                     engine.runningId.value == e.id -> {
                         ensureOn()
@@ -171,7 +173,7 @@ class StripController(
         Mode.Off -> 0
         is Mode.Solid -> mode.rgb
         is Mode.Preset -> com.necula.lumenstrip.ble.HwEffects.all.firstOrNull { it.code == mode.code }?.colors?.firstOrNull() ?: 0xFFFFFF
-        is Mode.Custom -> hub.effects.value.firstOrNull { it.id == mode.effectId }?.colors?.firstOrNull() ?: 0
+        is Mode.Custom -> hub.findEffect(mode.effectId)?.colors?.firstOrNull() ?: 0
     }
 
     /**

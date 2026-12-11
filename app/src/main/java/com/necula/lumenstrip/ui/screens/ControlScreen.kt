@@ -96,8 +96,10 @@ fun ControlScreen(vm: LedController) {
     var sat by remember(focusId) { mutableFloatStateOf(initial[1]) }
 
     var deleting by remember { mutableStateOf(false) }
+    var moving by remember { mutableStateOf(false) }
+    var picked by remember { mutableStateOf<Int?>(null) }
     val toDelete = remember { mutableStateListOf<Int>() }
-    LaunchedEffect(vm.favorites.size) { if (vm.favorites.isEmpty()) deleting = false }
+    LaunchedEffect(vm.favorites.size) { if (vm.favorites.size < 2) moving = false; if (vm.favorites.isEmpty()) deleting = false }
 
     val shownRgb = if (running != null) live else vm.color
     val glow by animateColorAsState(
@@ -235,30 +237,19 @@ fun ControlScreen(vm: LedController) {
 
         // one card for quick colors + your saved ones
         SectionCard("Colors", trailing = {
-            if (vm.favorites.isNotEmpty()) {
-                Row(
-                    Modifier
-                        .clip(RoundedCornerShape(50))
-                        .clickable {
-                            deleting = !deleting
-                            toDelete.clear()
-                        }
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (!deleting) {
-                        Icon(Icons.Rounded.DeleteOutline, null, tint = TextLo, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                when {
+                    deleting || moving -> TextAction(if (deleting) "Cancel" else "Done", MaterialTheme.colorScheme.primary) {
+                        deleting = false; moving = false; picked = null; toDelete.clear()
                     }
-                    Text(
-                        if (deleting) "Cancel" else "Delete",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (deleting) MaterialTheme.colorScheme.primary else TextLo,
-                    )
+                    vm.favorites.isNotEmpty() -> {
+                        if (vm.favorites.size > 1) TextAction("Reorder", TextLo) { moving = true; picked = null }
+                        TextAction("Delete", TextLo) { deleting = true; toDelete.clear() }
+                    }
                 }
             }
         }) {
-            if (!deleting) {
+            if (!deleting && !moving) {
                 QUICK.chunked(6).forEachIndexed { rowIdx, row ->
                     if (rowIdx > 0) Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -286,7 +277,38 @@ fun ControlScreen(vm: LedController) {
             if (vm.favorites.isEmpty()) {
                 Text("Tap ♡ next to a color to save it here.", style = MaterialTheme.typography.bodySmall, color = TextLo)
             }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (moving) {
+                Text(
+                    if (picked == null) "Tap a color to pick it up, then tap where it should go."
+                    else "Now tap the spot to move it to (or the same color to cancel).",
+                    style = MaterialTheme.typography.bodySmall, color = TextLo,
+                )
+                Spacer(Modifier.height(10.dp))
+                vm.favorites.toList().chunked(6).forEachIndexed { r, row ->
+                    if (r > 0) Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        row.forEach { c ->
+                            val isPicked = picked == c
+                            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                Swatch(
+                                    rgb = c,
+                                    selected = isPicked,
+                                    modifier = Modifier.fillMaxWidth(if (isPicked) 0.82f else 1f),
+                                    onTap = {
+                                        val p = picked
+                                        if (p == null) picked = c
+                                        else {
+                                            if (p != c) vm.moveFavorite(vm.favorites.indexOf(p), vm.favorites.indexOf(c))
+                                            picked = null
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                        repeat(6 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            } else LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(vm.favorites.toList(), key = { it }) { c ->
                     val marked = c in toDelete
                     Box(contentAlignment = Alignment.Center) {
@@ -388,5 +410,15 @@ fun Swatch(
                     onLongPress = if (onLongPress != null) { _ -> onLongPress() } else null,
                 )
             }
+    )
+}
+
+@Composable
+private fun TextAction(label: String, color: Color, onClick: () -> Unit) {
+    Text(
+        label,
+        style = MaterialTheme.typography.labelLarge,
+        color = color,
+        modifier = Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 4.dp),
     )
 }

@@ -44,7 +44,7 @@ import kotlinx.coroutines.launch
  * single effect timer, so they stay perfectly in sync.
  * Separate mode: every strip has its own [StripController]; the UI controls [focused].
  */
-class LedController(private val app: Application, private val scope: CoroutineScope) {
+class LedController(private val app: Application, private val scope: CoroutineScope) : com.necula.lumenstrip.music.MusicHost {
 
     private val prefs = app.getSharedPreferences("lumen", Context.MODE_PRIVATE)
     private val store = EffectStore(app)
@@ -197,6 +197,52 @@ class LedController(private val app: Application, private val scope: CoroutineSc
     fun playHw(code: Int) = focused.playHw(code)
     fun toggleCustom(e: CustomEffect) = focused.toggleCustom(e)
 
+    // ------------------------------------------------------------- music mode
+    val music = com.necula.lumenstrip.music.MusicMode(app, prefs, scope, this)
+    /** what each strip played before the music took over */
+    private var beforeMusic: Map<String, com.necula.lumenstrip.automation.Mode>? = null
+
+    /** Saved effects plus the theme of the song that's playing. */
+    fun findEffect(id: String): CustomEffect? =
+        _effects.value.firstOrNull { it.id == id } ?: music.effect?.takeIf { it.id == id }
+
+    override fun musicPlay(e: CustomEffect) {
+        if (away) return
+        if (beforeMusic == null) beforeMusic = activeTargets().associate { it.id to it.currentMode }
+        musicTo(e, 1f)
+    }
+
+    /** same song already running: only change its speed (no restart); new song: fade into it */
+    private fun musicTo(e: CustomEffect, speed: Float) = activeTargets().forEach { t ->
+        if (t.engine.runningId.value == e.id) {
+            t.engine.speed = speed
+            t.currentMode = com.necula.lumenstrip.automation.Mode.Custom(e.id, speed)
+        } else t.transitionTo(com.necula.lumenstrip.automation.Mode.Custom(e.id, speed), 1200L)
+    }
+
+    /** paused: keep all the song's colors, just drift through them slowly */
+    override fun musicHold(e: CustomEffect) {
+        if (away) return
+        musicTo(e, 0.3f)
+    }
+
+    override fun musicEnd() {
+        val saved = beforeMusic
+        beforeMusic = null
+        if (away) return
+        if (scheduleEnabled) { lastSlotId = null; tickSchedule(force = true) }
+        else activeTargets().forEach { t -> saved?.get(t.id)?.let { t.transitionTo(it, 1200L) } }
+    }
+
+    /** Save the song's theme as a normal effect. */
+    fun saveMusicTheme(): Boolean {
+        val e = music.effect ?: return false
+        val t = music.track
+        saveEffect(e.copy(id = java.util.UUID.randomUUID().toString(), name = t?.title?.take(40) ?: e.name.removePrefix("♪ "),
+            createdAt = System.currentTimeMillis()))
+        return true
+    }
+
     // ------------------------------------------------------ favorites + surprise me
 
     fun toggleFavoriteEffect(e: CustomEffect) = saveEffect(e.copy(favorite = !e.favorite))
@@ -291,7 +337,7 @@ class LedController(private val app: Application, private val scope: CoroutineSc
         if (!surpriseEnabled) return
         // a new day: new picks
         if (prefs.getString("surprise_day", null) != today()) { applySurpriseDay(); return }
-        if (!scheduleEnabled || !surpriseSlotActive || surpriseEveryH <= 0 || away) return
+        if (!scheduleEnabled || !surpriseSlotActive || surpriseEveryH <= 0 || away || music.controlling) return
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - surprisePickedAt < surpriseEveryH * 3_600_000L) return
         val slot = activeSlot(_slots.value, nowMinutes()) ?: return
@@ -422,7 +468,15 @@ class LedController(private val app: Application, private val scope: CoroutineSc
      * fade travels between them.
      */
     fun fadeBytes(address: String, from: Int, to: Int, t: Float, wheel: Boolean): ByteArray =
-        LedProtocol.color(fadeColorWith(calibrationFor(address), from, to, t, wheel), variantFor(address), colorOrderFor(address))
+        LedProtocol.color(pulse(fadeColorWith(calibrationFor(address), from, to, t, wheel)), variantFor(address), colorOrderFor(address))
+
+    /** music beat pulse: dims between beats, full on the hit */
+    private fun pulse(c: Int): Int {
+        val g = music.gain()
+        if (g >= 0.999f) return c
+        val r = ((c shr 16 and 0xFF) * g).toInt(); val gg = ((c shr 8 and 0xFF) * g).toInt(); val b = ((c and 0xFF) * g).toInt()
+        return (r shl 16) or (gg shl 8) or b
+    }
 
     /** Pale/dark fades: blend the two calibrated stops on the LEDs. */
     private fun ledBlendPath(cal: Calibration, from: Int, to: Int): (Float) -> Int {
@@ -645,6 +699,7 @@ class LedController(private val app: Application, private val scope: CoroutineSc
             }
         }
         if (backgroundEnabled) startService()
+        music.refresh()
     }
 
     // ------------------------------------------------------------ connection
@@ -702,6 +757,13 @@ class LedController(private val app: Application, private val scope: CoroutineSc
         saveFavorites()
     }
 
+    fun moveFavorite(from: Int, to: Int) {
+        if (from !in favorites.indices || to !in favorites.indices || from == to) return
+        val c = favorites.removeAt(from)
+        favorites.add(to, c)
+        saveFavorites()
+    }
+
     private fun saveFavorites() {
         prefs.edit().putString("favorites", favorites.joinToString(",")).apply()
     }
@@ -731,6 +793,7 @@ class LedController(private val app: Application, private val scope: CoroutineSc
 
     private fun tickSchedule(force: Boolean = false) {
         if (!scheduleEnabled) return
+        if (music.controlling) return // the song's theme wins while music plays
         val slot = activeSlot(_slots.value, nowMinutes()) ?: return
         if (!force && slot.id == lastSlotId) return
         lastSlotId = slot.id

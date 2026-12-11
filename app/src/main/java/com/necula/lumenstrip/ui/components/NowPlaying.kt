@@ -80,7 +80,7 @@ fun NowPlayingCard(vm: LedController) {
     val running by vm.engine.runningId.collectAsStateWithLifecycle()
     val live by vm.engine.liveColor.collectAsStateWithLifecycle()
     val effects by vm.effects.collectAsStateWithLifecycle()
-    val effect = effects.firstOrNull { it.id == running }
+    val effect = effects.firstOrNull { it.id == running } ?: vm.music.effect?.takeIf { it.id == running }
     val preset = if (running == null) HwEffects.all.firstOrNull { it.code == vm.activeHw } else null
     if (effect == null && preset == null) return
 
