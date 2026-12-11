@@ -177,7 +177,8 @@ fun MusicCard(vm: LedController) {
                         0 -> "Smooth fades in the cover's colors."
                         1 -> "Full color, quick fades (about 1–2 s) with a soft pulse to the tempo."
                         2 -> "Hard blink + new color on every beat."
-                        else -> "Hits on every half beat, the main color hits long every 4th beat, strobe roll every 8th. Only the song's colors."
+                        else -> if (m.pulseOn) "High, but live: every kick switches color and the brightness follows the bass."
+                            else "High, but live. Turn on Pulse to the beat below so it can follow the music."
                     },
                     style = MaterialTheme.typography.bodySmall, color = TextLo, modifier = Modifier.padding(top = 4.dp),
                 )
@@ -210,7 +211,7 @@ fun MusicCard(vm: LedController) {
                         Text(
                             when {
                                 m.pulseOn && m.beat.running && !m.beat.hearing && m.playing -> "Waiting for sound… some phones don't share it."
-                                else -> "Follows the real bass hits and glows while someone sings. Uses the phone's own sound, not the mic."
+                                else -> "Follows the real bass hits. Uses the phone's own sound, not the mic."
                             },
                             style = MaterialTheme.typography.bodySmall, color = TextLo,
                         )

@@ -158,49 +158,32 @@ class MusicMode(
      * High/Extreme light show for one strip ([strip] = its place in your strip list).
      * Returns the color and its brightness for this frame, or null for normal fades.
      *
-     * High: hard blink + next color on every beat.
-     * Extreme: a hit on every half beat (downbeat brighter), the song's main color hits
-     * long every 4th beat, a 4-hit strobe roll every 8th beat, black in between.
-     * Only the song's own colors. With the pulse on, singing keeps a glow under the hits.
+     * High: hard blink + next song color on every beat.
+     * Extreme: High that follows the music live: every kick (even soft ones) switches the
+     * color, and brightness tracks the bass as it happens. Needs Pulse to the beat; without
+     * it, it's a snappier High at the guessed tempo.
      */
     fun showFrame(strip: Int): Pair<Int, Float>? {
         if (punch < 2 || !controlling || !playing) return null
         val cols = effect?.colors?.takeIf { it.isNotEmpty() } ?: return null
+        val shift = if (takeTurns) strip else 0
+        fun col(i: Long) = cols[(((i + shift) % cols.size) + cols.size).toInt() % cols.size]
+        if (punch == 3 && pulseOn && beat.isHearing()) {
+            val lvl = beat.bassLevel()
+            return col(beat.kicks) to (0.03f + 0.97f * lvl * lvl)
+        }
         val real = pulseOn && beat.hasBeat()
         val len = if (real) beat.intervalMs() else beatMs()
         val turn = takeTurns && strip % 2 == 1
-        // which beat we're in and how far into it (strips taking turns are half a beat apart)
         val now = SystemClock.uptimeMillis() + if (turn) len / 2 else 0L
-        var n: Long; var phase: Long
+        val n: Long; var phase: Long
         if (real) {
             phase = now - beat.lastBeatAt()
             n = beat.count + phase / len
             phase %= len
         } else { n = now / len; phase = now % len }
-        val shift = if (takeTurns) strip else 0
-        fun col(i: Long) = cols[(((i + shift) % cols.size) + cols.size).toInt() % cols.size]
-        // the voice: while someone sings, the strip doesn't drop all the way to black
-        val glow = if (real) beat.vocal() * 0.5f else 0f
-        if (punch == 2) {
-            return col(n) to maxOf(0.04f + 0.96f * exp(-phase / 110f), glow)
-        }
-        val quarter = (len / 4).coerceAtLeast(40L)
-        val half = len / 2
-        val (c, g) = when {
-            n % 8 == 7L -> { // strobe roll: 4 quick hits, new song color each
-                val q = phase / quarter
-                col(n * 4 + q) to (if (phase % quarter < quarter / 2) 1f else 0f)
-            }
-            n % 4 == 0L && phase < half -> { // downbeat: the song's main color, long hit
-                cols[0] to exp(-phase / 160f)
-            }
-            else -> {
-                val h = phase / half
-                val p = phase % half
-                col(n * 2 + h) to ((if (h == 0L) 1f else 0.75f) * exp(-p / 70f))
-            }
-        }
-        return c to maxOf(g, glow)
+        val decay = if (punch == 3) 80f else 110f
+        return col(n) to (0.04f + 0.96f * exp(-phase / decay))
     }
 
     /** linked strips: same color at the same time (false) or taking turns (true) */
@@ -527,6 +510,19 @@ class BeatPulse {
         private set
 
     @Volatile private var interval = 450f
+    @Volatile private var bassBase = 0f
+    @Volatile private var bassPeak = 1f
+    @Volatile private var bass = 0f
+    @Volatile private var bassAt = 0L
+    @Volatile private var fastAvg = 0f
+    @Volatile private var lastKick = 0L
+    /** soft and hard kicks counted (Extreme switches color on each) */
+    @Volatile var kicks = 0L
+        private set
+
+    /** bass right now, 0..1; eases down between readings so it doesn't flicker */
+    fun bassLevel(): Float = bass * exp(-(SystemClock.uptimeMillis() - bassAt) / 120f)
+
     @Volatile private var vocalBase = 0f
     @Volatile private var vocalPeak = 1f
     @Volatile private var vocalLevel = 0f
@@ -589,6 +585,14 @@ class BeatPulse {
         vocalPeak = maxOf(v, vocalPeak * 0.997f, vocalBase + 1f)
         val lvl = ((v - vocalBase) / (vocalPeak - vocalBase)).coerceIn(0f, 1f)
         vocalLevel = vocalLevel * 0.6f + lvl * 0.4f
+        // bass level 0..1 for Extreme (instant attack, eased release in bassLevel())
+        bassBase = if (e < bassBase) bassBase * 0.85f + e * 0.15f else bassBase * 0.997f + e * 0.003f
+        bassPeak = maxOf(e, bassPeak * 0.995f, bassBase + 2f)
+        bass = ((e - bassBase) / (bassPeak - bassBase)).coerceIn(0f, 1f)
+        bassAt = now
+        // Extreme's kicks: more sensitive than the beats High uses
+        if (e > fastAvg * 1.2f && e > 3f && now - lastKick > 140) { lastKick = now; kicks++ }
+        fastAvg = fastAvg * 0.8f + e * 0.2f
         if (e > avg * 1.4f && e > 4f && now - lastBeat > 180) {
             val iv = now - lastBeat
             if (iv in 250..1200) interval = interval * 0.8f + iv * 0.2f
