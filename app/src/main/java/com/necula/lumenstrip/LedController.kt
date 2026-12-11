@@ -89,7 +89,12 @@ class LedController(private val app: Application, private val scope: CoroutineSc
     @Volatile private var screenOff = !(app.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isInteractive
 
     /** updates per second actually used right now */
-    val activeFps: Int get() = if (screenSaver && screenOff) minOf(fps, SAVER_FPS) else fps
+    val activeFps: Int get() = when {
+        // music light shows need every frame to land on the beat
+        music.controlling && music.punch >= 2 -> MAX_FPS
+        screenSaver && screenOff -> minOf(fps, SAVER_FPS)
+        else -> fps
+    }
 
     private fun applyFps() {
         (strips.values + group).forEach { it.engine.fps = activeFps }
@@ -231,6 +236,7 @@ class LedController(private val app: Application, private val scope: CoroutineSc
     override fun musicEnd() {
         val saved = beforeMusic
         beforeMusic = null
+        applyFps()
         if (away) return
         if (scheduleEnabled) { lastSlotId = null; tickSchedule(force = true) }
         else activeTargets().forEach { t -> saved?.get(t.id)?.let { t.transitionTo(it, 1200L) } }
@@ -385,9 +391,17 @@ class LedController(private val app: Application, private val scope: CoroutineSc
     fun setLinkedMode(on: Boolean) {
         if (on == linked) return
         // stop the targets we're leaving so two timers never fight over the same strip
-        activeTargets().forEach { it.halt() }
+        val leaving = activeTargets()
+        leaving.forEach { it.halt() }
         linked = on
         prefs.edit().putBoolean("linked", on).apply()
+        val musicNow = music.effect?.takeIf { music.controlling }
+        if (musicNow != null) {
+            // keep the song going on the new setup; remember the old modes for afterwards
+            val before = beforeMusic?.values?.firstOrNull()
+            beforeMusic = before?.let { b -> activeTargets().associate { it.id to b } }
+            activeTargets().forEach { it.currentMode = com.necula.lumenstrip.automation.Mode.Custom(musicNow.id) }
+        }
         activeTargets().forEach { it.sync() }
     }
 
@@ -469,15 +483,20 @@ class LedController(private val app: Application, private val scope: CoroutineSc
      * LEDs. Calibration therefore only decides what each color looks like, never how the
      * fade travels between them.
      */
-    fun fadeBytes(address: String, from: Int, to: Int, t: Float, wheel: Boolean, music: Boolean = false): ByteArray =
+    /** [gain] dims the calibrated color (music beat pulse / light show), 1 = as is */
+    fun fadeBytes(address: String, from: Int, to: Int, t: Float, wheel: Boolean, gain: Float = 1f): ByteArray =
         fadeColorWith(calibrationFor(address), from, to, t, wheel).let { c ->
-            LedProtocol.color(if (music) pulse(c) else c, variantFor(address), colorOrderFor(address))
+            LedProtocol.color(scaled(c, gain), variantFor(address), colorOrderFor(address))
         }
 
-    /** music beat pulse: dims between beats, full on the hit */
-    private fun pulse(c: Int): Int {
-        val g = music.gain()
+    val stripCount: Int get() = ble.saved.value.size
+
+    /** this strip's place in your strip list (music shows use it so strips can take turns) */
+    fun stripIndex(address: String): Int = ble.saved.value.indexOfFirst { it.address == address }.coerceAtLeast(0)
+
+    private fun scaled(c: Int, g: Float): Int {
         if (g >= 0.999f) return c
+        if (g <= 0.001f) return 0
         val r = ((c shr 16 and 0xFF) * g).toInt(); val gg = ((c shr 8 and 0xFF) * g).toInt(); val b = ((c and 0xFF) * g).toInt()
         return (r shl 16) or (gg shl 8) or b
     }

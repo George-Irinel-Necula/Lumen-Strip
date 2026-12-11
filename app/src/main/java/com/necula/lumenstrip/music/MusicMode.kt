@@ -73,7 +73,7 @@ class MusicMode(
         private set
     var pulseOn by mutableStateOf(prefs.getBoolean("music_pulse", false))
         private set
-    /** 0 soft, 1 punchy, 2 extreme */
+    /** 0 soft, 1 punchy, 2 high, 3 extreme */
     var punch by mutableStateOf(prefs.getInt("music_punch", 1))
         private set
     private var lastTheme: Triple<String, ArtColors.Palette, Float>? = null
@@ -118,7 +118,7 @@ class MusicMode(
     }
 
     fun setPunchLevel(level: Int) {
-        punch = level.coerceIn(0, 2)
+        punch = level.coerceIn(0, 3)
         prefs.edit().putInt("music_punch", punch).apply()
         // rebuild the current song's theme with the new punch
         lastTheme?.let { (title, pal, energy) ->
@@ -143,11 +143,11 @@ class MusicMode(
         return when (punch) {
             0 -> if (real) beat.gain(0) else 1f
             1 -> if (real) beat.gain(1) else synthetic(0.45f, 170f)
-            else -> if (real) beat.gain(2) else synthetic(0.04f, 95f)
+            else -> if (real) beat.gain(2) else synthetic(0.04f, 95f) // (High/Extreme use showFrame)
         }
     }
 
-    private fun beatMs(): Long = (60_000f / (95f + (track?.energy ?: 0.5f) * 75f)).toLong()
+    fun beatMs(): Long = (60_000f / (95f + (track?.energy ?: 0.5f) * 75f)).toLong()
 
     private fun synthetic(floor: Float, decay: Float): Float {
         val phase = (SystemClock.uptimeMillis() % beatMs()).toFloat()
@@ -155,14 +155,61 @@ class MusicMode(
     }
 
     /**
-     * Extreme: the color switches on every beat (real or guessed), and the strips take
-     * turns, so each hit is a hard cut to the next color. null = normal effect playback.
+     * High/Extreme light show for one strip ([strip] = its place in your strip list).
+     * Returns the color and its brightness for this frame, or null for normal fades.
+     *
+     * High: hard blink + next color on every beat.
+     * Extreme: a hit on every half beat (downbeat brighter), the song's main color hits
+     * long every 4th beat, a 4-hit strobe roll every 8th beat, black in between.
+     * Only the song's own colors. With the pulse on, singing keeps a glow under the hits.
      */
-    fun showColor(strip: Int): Int? {
-        if (punch != 2 || !controlling || !playing) return null
+    fun showFrame(strip: Int): Pair<Int, Float>? {
+        if (punch < 2 || !controlling || !playing) return null
         val cols = effect?.colors?.takeIf { it.isNotEmpty() } ?: return null
-        val n = if (pulseOn && beat.hasBeat()) beat.count else SystemClock.uptimeMillis() / beatMs()
-        return cols[((n + strip) % cols.size).toInt()]
+        val real = pulseOn && beat.hasBeat()
+        val len = if (real) beat.intervalMs() else beatMs()
+        val turn = takeTurns && strip % 2 == 1
+        // which beat we're in and how far into it (strips taking turns are half a beat apart)
+        val now = SystemClock.uptimeMillis() + if (turn) len / 2 else 0L
+        var n: Long; var phase: Long
+        if (real) {
+            phase = now - beat.lastBeatAt()
+            n = beat.count + phase / len
+            phase %= len
+        } else { n = now / len; phase = now % len }
+        val shift = if (takeTurns) strip else 0
+        fun col(i: Long) = cols[(((i + shift) % cols.size) + cols.size).toInt() % cols.size]
+        // the voice: while someone sings, the strip doesn't drop all the way to black
+        val glow = if (real) beat.vocal() * 0.5f else 0f
+        if (punch == 2) {
+            return col(n) to maxOf(0.04f + 0.96f * exp(-phase / 110f), glow)
+        }
+        val quarter = (len / 4).coerceAtLeast(40L)
+        val half = len / 2
+        val (c, g) = when {
+            n % 8 == 7L -> { // strobe roll: 4 quick hits, new song color each
+                val q = phase / quarter
+                col(n * 4 + q) to (if (phase % quarter < quarter / 2) 1f else 0f)
+            }
+            n % 4 == 0L && phase < half -> { // downbeat: the song's main color, long hit
+                cols[0] to exp(-phase / 160f)
+            }
+            else -> {
+                val h = phase / half
+                val p = phase % half
+                col(n * 2 + h) to ((if (h == 0L) 1f else 0.75f) * exp(-p / 70f))
+            }
+        }
+        return c to maxOf(g, glow)
+    }
+
+    /** linked strips: same color at the same time (false) or taking turns (true) */
+    var takeTurns by mutableStateOf(prefs.getBoolean("music_turns", false))
+        private set
+
+    fun setTurns(on: Boolean) {
+        takeTurns = on
+        prefs.edit().putBoolean("music_turns", on).apply()
     }
 
     private val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { list -> pick(list.orEmpty()) }
@@ -450,7 +497,7 @@ object SongStyle {
             1 -> (2200 - energy * 1300).roundToInt()
             else -> 4000
         }
-        val colors = if (punch == 0) pal.colors else exaggerate(pal.colors, if (punch == 1) 1.3f else 1.55f)
+        val colors = if (punch == 0) pal.colors else exaggerate(pal.colors, when (punch) { 1 -> 1.3f; 2 -> 1.55f; else -> 1.7f })
         val transition = Transition.FADE
         val durations = pal.weights.map { w -> (step * (0.7f + 0.6f * w.coerceIn(0f, 1f))).roundToInt() }
         return CustomEffect(
@@ -478,6 +525,15 @@ class BeatPulse {
     /** beats counted so far (Extreme switches color on each) */
     @Volatile var count = 0L
         private set
+
+    @Volatile private var interval = 450f
+    @Volatile private var vocalBase = 0f
+    @Volatile private var vocalPeak = 1f
+    @Volatile private var vocalLevel = 0f
+    /** 0 = no voice, 1 = loud singing (from the phone's own audio) */
+    fun vocal(): Float = if (isHearing()) vocalLevel else 0f
+    fun intervalMs(): Long = interval.toLong().coerceIn(250L, 1200L)
+    fun lastBeatAt() = lastBeat
 
     fun isHearing() = running && SystemClock.uptimeMillis() - heard < 2000
 
@@ -523,7 +579,21 @@ class BeatPulse {
         }
         val now = SystemClock.uptimeMillis()
         if (e > 1f) { heard = now; if (!hearing) hearing = true }
-        if (e > avg * 1.4f && e > 4f && now - lastBeat > 180) { lastBeat = now; count++ }
+        // vocal range (~300 Hz – 3 kHz): how much singing there is right now, 0..1
+        var v = 0f
+        for (k in 4..35) {
+            if (2 * k + 1 >= fft.size) break
+            v += hypot(fft[2 * k].toFloat(), fft[2 * k + 1].toFloat())
+        }
+        vocalBase = if (v < vocalBase) vocalBase * 0.9f + v * 0.1f else vocalBase * 0.998f + v * 0.002f
+        vocalPeak = maxOf(v, vocalPeak * 0.997f, vocalBase + 1f)
+        val lvl = ((v - vocalBase) / (vocalPeak - vocalBase)).coerceIn(0f, 1f)
+        vocalLevel = vocalLevel * 0.6f + lvl * 0.4f
+        if (e > avg * 1.4f && e > 4f && now - lastBeat > 180) {
+            val iv = now - lastBeat
+            if (iv in 250..1200) interval = interval * 0.8f + iv * 0.2f
+            lastBeat = now; count++
+        }
         avg = avg * 0.9f + e * 0.1f
     }
 

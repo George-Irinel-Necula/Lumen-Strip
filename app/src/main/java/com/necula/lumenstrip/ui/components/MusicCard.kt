@@ -140,7 +140,7 @@ fun MusicCard(vm: LedController) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(7.dp).clip(CircleShape).background(if (m.playing) Ok else TextLo))
                                 Text(
-                                    " ${if (m.playing) "Playing" else "Paused"} · ${t.mood} · " + if (m.punch == 2) "${(95 + t.energy * 75).toInt()} BPM show" else "${"%.1f".format((m.effect?.stepMs ?: 0) / 1000f)} s per color",
+                                    " ${if (m.playing) "Playing" else "Paused"} · ${t.mood} · " + if (m.punch >= 2) "${60_000 / m.beatMs()} BPM show" else "${"%.1f".format((m.effect?.stepMs ?: 0) / 1000f)} s per color",
                                     style = MaterialTheme.typography.labelSmall, color = TextLo,
                                 )
                             }
@@ -161,14 +161,14 @@ fun MusicCard(vm: LedController) {
                 Text("Punch", style = MaterialTheme.typography.labelLarge)
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("Soft", "Punchy", "Extreme").forEachIndexed { i, label ->
+                    listOf("Soft", "Punchy", "High", "Extreme").forEachIndexed { i, label ->
                         val sel = m.punch == i
                         Text(
                             label,
                             style = MaterialTheme.typography.labelMedium,
                             color = if (sel) androidx.compose.ui.graphics.Color.White else TextLo,
                             modifier = Modifier.clip(RoundedCornerShape(50)).background(if (sel) Violet else Surface2)
-                                .clickable { m.setPunchLevel(i) }.padding(horizontal = 14.dp, vertical = 7.dp),
+                                .clickable { m.setPunchLevel(i) }.padding(horizontal = 12.dp, vertical = 7.dp),
                         )
                     }
                 }
@@ -176,10 +176,33 @@ fun MusicCard(vm: LedController) {
                     when (m.punch) {
                         0 -> "Smooth fades in the cover's colors."
                         1 -> "Full color, quick fades (about 1–2 s) with a soft pulse to the tempo."
-                        else -> "Light show: hard blink + color switch on every beat, strips alternate. Turn on Pulse to the beat to follow the real beat."
+                        2 -> "Hard blink + new color on every beat."
+                        else -> "Hits on every half beat, the main color hits long every 4th beat, strobe roll every 8th. Only the song's colors."
                     },
                     style = MaterialTheme.typography.bodySmall, color = TextLo, modifier = Modifier.padding(top = 4.dp),
                 )
+                if (vm.stripCount >= 2) {
+                    Spacer(Modifier.height(12.dp))
+                    Text("Strips", style = MaterialTheme.typography.labelLarge)
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(false to "In sync", true to "Take turns").forEach { (v, label) ->
+                            val sel = m.takeTurns == v
+                            Text(
+                                label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (sel) androidx.compose.ui.graphics.Color.White else TextLo,
+                                modifier = Modifier.clip(RoundedCornerShape(50)).background(if (sel) Violet else Surface2)
+                                    .clickable { m.setTurns(v) }.padding(horizontal = 12.dp, vertical = 7.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        if (m.takeTurns) "High/Extreme: strips show different colors and hit half a beat apart."
+                        else "Both strips flash the same color at the same moment, linked or not.",
+                        style = MaterialTheme.typography.bodySmall, color = TextLo, modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -187,7 +210,7 @@ fun MusicCard(vm: LedController) {
                         Text(
                             when {
                                 m.pulseOn && m.beat.running && !m.beat.hearing && m.playing -> "Waiting for sound… some phones don't share it."
-                                else -> "Brighter on bass hits. Uses the phone's own sound, not the mic."
+                                else -> "Follows the real bass hits and glows while someone sings. Uses the phone's own sound, not the mic."
                             },
                             style = MaterialTheme.typography.bodySmall, color = TextLo,
                         )

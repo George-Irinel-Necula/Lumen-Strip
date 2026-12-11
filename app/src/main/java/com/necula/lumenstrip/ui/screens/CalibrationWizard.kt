@@ -100,6 +100,34 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     var shareMsg by remember { mutableStateOf<String?>(null) }
+    fun calText(): String {
+        val ver = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
+        return Calibration.exportText(vm.calibrationFor(address), vm.colorOrderFor(address).name, name, ver)
+    }
+    // export / import as a .json file (Files, Drive, Downloads…)
+    val saveFile = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) shareMsg = runCatching {
+            context.contentResolver.openOutputStream(uri)?.use { it.write(calText().toByteArray()) }
+            "Saved to file."
+        }.getOrElse { "Couldn't save the file." }
+    }
+    var importClose by remember { mutableStateOf(false) }
+    val openFile = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val got = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() }
+        }.getOrNull()?.let { Calibration.importText(it) }
+        if (got == null) shareMsg = "That file has no calibration in it."
+        else {
+            val o = got.second?.let { n -> runCatching { ColorOrder.valueOf(n) }.getOrNull() } ?: vm.colorOrderFor(address)
+            vm.saveCalibration(address, o, got.first)
+            importClose = true
+        }
+    }
     var temp by remember { mutableFloatStateOf(start.temp) }
     var tint by remember { mutableFloatStateOf(start.tint) }
     val gains = Calibration.gainsFor(temp, tint)
@@ -283,6 +311,7 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
         vm.endCalibration(address)
         onClose()
     }
+    androidx.compose.runtime.LaunchedEffect(importClose) { if (importClose) close() }
     BackHandler {
         when (step) {
             0 -> close()
@@ -390,6 +419,27 @@ fun CalibrationWizard(vm: LedController, address: String, onClose: () -> Unit) {
                             },
                             modifier = Modifier.weight(1f),
                         ) { Text("Paste calibration") }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { saveFile.launch("NeoLumen calibration ${name.replace(Regex("[^A-Za-z0-9 _-]"), "")}.json") },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Save file") }
+                        OutlinedButton(
+                            onClick = { openFile.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Load file") }
+                        OutlinedButton(
+                            onClick = {
+                                val i = android.content.Intent(android.content.Intent.ACTION_SEND)
+                                    .setType("text/plain")
+                                    .putExtra(android.content.Intent.EXTRA_SUBJECT, "NeoLumen calibration ($name)")
+                                    .putExtra(android.content.Intent.EXTRA_TEXT, calText())
+                                context.startActivity(android.content.Intent.createChooser(i, "Share calibration"))
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Share") }
                     }
                     shareMsg?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = Violet, modifier = Modifier.padding(top = 6.dp)) }
                     if (!start.isDefault) {
