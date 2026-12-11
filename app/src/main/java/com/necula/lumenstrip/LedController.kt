@@ -333,6 +333,33 @@ class LedController(private val app: Application, private val scope: CoroutineSc
         prefs.edit().putInt("surprise_every_h", hours).apply()
     }
 
+    /** Tile / notification "next": a random favorite, or any effect if there are none. */
+    fun surpriseOrAny(): Boolean {
+        if (surpriseNow()) return true
+        val e = _effects.value.filter { it.id != focused.engine.runningId.value }.randomOrNull() ?: return false
+        focused.playCustom(e)
+        return true
+    }
+
+    /** One line for the notification / tiles: what the lights are doing. */
+    fun nowPlayingName(): String {
+        if (!power) return "Lights off"
+        focused.engine.runningId.value?.let { id -> findEffect(id)?.let { return it.name } }
+        focused.activeHw?.let { code -> com.necula.lumenstrip.ble.HwEffects.all.firstOrNull { it.code == code }?.let { return it.name } }
+        return "Color #%06X".format(color and 0xFFFFFF)
+    }
+
+    /** keep the controls notification pinned: it comes back if swiped away */
+    var pinNotification by mutableStateOf(prefs.getBoolean("pin_notif", false))
+        private set
+
+    fun choosePinNotification(on: Boolean) {
+        pinNotification = on
+        prefs.edit().putBoolean("pin_notif", on).apply()
+        if (on && !backgroundEnabled) setBackground(true)
+        com.necula.lumenstrip.service.LumenService.refresh(app)
+    }
+
     /** Studio's "Surprise me" button: play a random favorite right now. */
     fun surpriseNow(): Boolean {
         val e = randomFavorite() ?: return false

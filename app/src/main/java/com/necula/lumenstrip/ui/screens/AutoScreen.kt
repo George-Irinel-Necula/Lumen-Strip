@@ -373,6 +373,47 @@ fun AutoScreen(vm: LedController) {
                 style = MaterialTheme.typography.bodySmall, color = TextLo,
                 modifier = Modifier.padding(top = 8.dp),
             )
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Pin notification", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Keeps the light controls (on/off, next, music) high in your notifications and brings them back if you swipe them away.",
+                        style = MaterialTheme.typography.bodySmall, color = TextLo,
+                    )
+                }
+                Switch(checked = vm.pinNotification, onCheckedChange = { vm.choosePinNotification(it) }, colors = lumenSwitchColors())
+            }
+            Spacer(Modifier.height(14.dp))
+            Text("Quick Settings tiles", style = MaterialTheme.typography.titleSmall)
+            Text(
+                if (Build.VERSION.SDK_INT >= 33) "Add a tile to the panel you pull down from the top of the screen:"
+                else "Pull down Quick Settings, tap the pencil and drag in Lights, Music mode or Surprise me.",
+                style = MaterialTheme.typography.bodySmall, color = TextLo,
+            )
+            if (Build.VERSION.SDK_INT >= 33) {
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        Triple("Lights", com.necula.lumenstrip.service.PowerTile::class.java, com.necula.lumenstrip.R.drawable.ic_tile_power),
+                        Triple("Music", com.necula.lumenstrip.service.MusicTile::class.java, com.necula.lumenstrip.R.drawable.ic_tile_music),
+                        Triple("Surprise", com.necula.lumenstrip.service.SurpriseTile::class.java, com.necula.lumenstrip.R.drawable.ic_tile_shuffle),
+                    ).forEach { (label, cls, icon) ->
+                        OutlinedButton(
+                            onClick = {
+                                val sbm = context.getSystemService(android.app.StatusBarManager::class.java)
+                                sbm?.requestAddTileService(
+                                    android.content.ComponentName(context, cls),
+                                    when (label) { "Lights" -> "Lights"; "Music" -> "Music mode"; else -> "Surprise me" },
+                                    android.graphics.drawable.Icon.createWithResource(context, icon),
+                                    context.mainExecutor,
+                                ) { }
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) { Text(label, maxLines = 1) }
+                    }
+                }
+            }
         }
 
         // ---------------------------------------------------------------- fps
