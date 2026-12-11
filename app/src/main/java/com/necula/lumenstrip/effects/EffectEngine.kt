@@ -51,6 +51,7 @@ class EffectEngine(
         speed = effect.speed
         colors = effect.colors.ifEmpty { listOf(0xFFFFFF) }
         _runningId.value = effect.id
+        liveFrames = effect.id.startsWith("music-")
         job = scope.launch(Dispatchers.Default) { runEffect(effect) }
     }
 
@@ -61,6 +62,8 @@ class EffectEngine(
     }
 
     @Volatile private var lastKey = Long.MIN_VALUE
+    /** music themes: send every frame (the light show is drawn on top of the engine's clock) */
+    @Volatile var liveFrames = false
 
     /** Force the next frame to be sent even if unchanged (e.g. a strip just reconnected). */
     fun resend() { lastKey = Long.MIN_VALUE }
@@ -77,7 +80,7 @@ class EffectEngine(
         }
         val key = (from.toLong() shl 40) xor (to.toLong() shl 12) xor
             ((tt * 1000f).roundToInt().toLong() shl 1) xor (if (wheel) 1L else 0L)
-        if (key == lastKey) return // nothing changed, save a Bluetooth packet
+        if (key == lastKey && !liveFrames) return // nothing changed, save a Bluetooth packet
         lastKey = key
         output(from, to, tt, wheel, pos)
     }

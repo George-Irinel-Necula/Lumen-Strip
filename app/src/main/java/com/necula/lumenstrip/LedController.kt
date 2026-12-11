@@ -213,7 +213,9 @@ class LedController(private val app: Application, private val scope: CoroutineSc
     }
 
     /** same song already running: only change its speed (no restart); new song: fade into it */
-    private fun musicTo(e: CustomEffect, speed: Float) = activeTargets().forEach { t ->
+    private fun musicTo(e: CustomEffect, rawSpeed: Float) = activeTargets().forEach { t ->
+        // music themes set their own tempo: undo the "Speed of all effects" slider
+        val speed = (rawSpeed / com.necula.lumenstrip.effects.EffectEngine.globalScale).coerceIn(0.25f, 4f)
         if (t.engine.runningId.value == e.id) {
             t.engine.speed = speed
             t.currentMode = com.necula.lumenstrip.automation.Mode.Custom(e.id, speed)
@@ -467,8 +469,10 @@ class LedController(private val app: Application, private val scope: CoroutineSc
      * LEDs. Calibration therefore only decides what each color looks like, never how the
      * fade travels between them.
      */
-    fun fadeBytes(address: String, from: Int, to: Int, t: Float, wheel: Boolean): ByteArray =
-        LedProtocol.color(pulse(fadeColorWith(calibrationFor(address), from, to, t, wheel)), variantFor(address), colorOrderFor(address))
+    fun fadeBytes(address: String, from: Int, to: Int, t: Float, wheel: Boolean, music: Boolean = false): ByteArray =
+        fadeColorWith(calibrationFor(address), from, to, t, wheel).let { c ->
+            LedProtocol.color(if (music) pulse(c) else c, variantFor(address), colorOrderFor(address))
+        }
 
     /** music beat pulse: dims between beats, full on the hit */
     private fun pulse(c: Int): Int {

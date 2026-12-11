@@ -133,7 +133,37 @@ class MusicMode(
     }
 
     /** brightness multiplier for the current frame (1 = no pulse) */
-    fun gain(): Float = if (controlling && pulseOn) beat.gain(punch) else 1f
+    /**
+     * Brightness for this frame. Real beats when the pulse can hear the phone's audio;
+     * otherwise Punchy/Extreme fake a beat at a tempo guessed from the song.
+     */
+    fun gain(): Float {
+        if (!controlling || !playing) return 1f
+        val real = pulseOn && beat.hasBeat()
+        return when (punch) {
+            0 -> if (real) beat.gain(0) else 1f
+            1 -> if (real) beat.gain(1) else synthetic(0.45f, 170f)
+            else -> if (real) beat.gain(2) else synthetic(0.04f, 95f)
+        }
+    }
+
+    private fun beatMs(): Long = (60_000f / (95f + (track?.energy ?: 0.5f) * 75f)).toLong()
+
+    private fun synthetic(floor: Float, decay: Float): Float {
+        val phase = (SystemClock.uptimeMillis() % beatMs()).toFloat()
+        return floor + (1 - floor) * exp(-phase / decay)
+    }
+
+    /**
+     * Extreme: the color switches on every beat (real or guessed), and the strips take
+     * turns, so each hit is a hard cut to the next color. null = normal effect playback.
+     */
+    fun showColor(strip: Int): Int? {
+        if (punch != 2 || !controlling || !playing) return null
+        val cols = effect?.colors?.takeIf { it.isNotEmpty() } ?: return null
+        val n = if (pulseOn && beat.hasBeat()) beat.count else SystemClock.uptimeMillis() / beatMs()
+        return cols[((n + strip) % cols.size).toInt()]
+    }
 
     private val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { list -> pick(list.orEmpty()) }
 
@@ -413,15 +443,15 @@ object SongStyle {
      * 2 extreme (hype songs cut hard between colors, chill songs breathe in and out).
      */
     fun build(title: String, pal: ArtColors.Palette, energy: Float, punch: Int = 1): CustomEffect {
-        // chill ≈ 9 s per color, hype ≈ 2 s; colors that fill more of the cover get more time
-        val speedUp = when (punch) { 0 -> 1f; 1 -> 1.4f; else -> 2f }
-        var step = ((9000 - energy * 7000) / speedUp).roundToInt()
-        val colors = if (punch == 0) pal.colors else exaggerate(pal.colors, if (punch == 1) 1.3f else 1.55f)
-        val transition = when {
-            punch == 2 && energy >= 0.65f -> { step = (350 + (1 - energy) * 1400).roundToInt(); Transition.JUMP }
-            punch == 2 && energy < 0.35f -> Transition.BREATHE
-            else -> Transition.FADE
+        // soft: chill ≈ 9 s per color, hype ≈ 2 s. punchy: 2.2 s … 0.9 s.
+        // extreme: the beat picks the colors (see MusicMode.showColor); the fade only keeps time
+        val step = when (punch) {
+            0 -> (9000 - energy * 7000).roundToInt()
+            1 -> (2200 - energy * 1300).roundToInt()
+            else -> 4000
         }
+        val colors = if (punch == 0) pal.colors else exaggerate(pal.colors, if (punch == 1) 1.3f else 1.55f)
+        val transition = Transition.FADE
         val durations = pal.weights.map { w -> (step * (0.7f + 0.6f * w.coerceIn(0f, 1f))).roundToInt() }
         return CustomEffect(
             id = "music-" + Integer.toHexString((title + colors.joinToString() + punch).hashCode()),
@@ -445,6 +475,14 @@ class BeatPulse {
     @Volatile private var lastBeat = 0L
     @Volatile private var avg = 0f
     @Volatile private var heard = 0L
+    /** beats counted so far (Extreme switches color on each) */
+    @Volatile var count = 0L
+        private set
+
+    fun isHearing() = running && SystemClock.uptimeMillis() - heard < 2000
+
+    /** hearing sound AND finding beats in it lately (else the guessed tempo takes over) */
+    fun hasBeat() = isHearing() && SystemClock.uptimeMillis() - lastBeat < 1500
     var running by mutableStateOf(false)
         private set
     /** true once real audio came through (some phones only give silence) */
@@ -485,7 +523,7 @@ class BeatPulse {
         }
         val now = SystemClock.uptimeMillis()
         if (e > 1f) { heard = now; if (!hearing) hearing = true }
-        if (e > avg * 1.4f && e > 4f && now - lastBeat > 180) lastBeat = now
+        if (e > avg * 1.4f && e > 4f && now - lastBeat > 180) { lastBeat = now; count++ }
         avg = avg * 0.9f + e * 0.1f
     }
 
@@ -493,7 +531,7 @@ class BeatPulse {
     fun gain(punch: Int = 1): Float {
         if (!running || SystemClock.uptimeMillis() - heard > 2000) return 1f
         val dt = (SystemClock.uptimeMillis() - lastBeat).toFloat()
-        val (floor, decay) = when (punch) { 0 -> 0.6f to 240f; 1 -> 0.35f to 190f; else -> 0.12f to 140f }
+        val (floor, decay) = when (punch) { 0 -> 0.6f to 240f; 1 -> 0.35f to 190f; else -> 0.04f to 110f }
         return floor + (1 - floor) * exp(-dt / decay)
     }
 }

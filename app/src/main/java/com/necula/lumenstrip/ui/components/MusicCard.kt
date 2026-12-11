@@ -140,7 +140,7 @@ fun MusicCard(vm: LedController) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(7.dp).clip(CircleShape).background(if (m.playing) Ok else TextLo))
                                 Text(
-                                    " ${if (m.playing) "Playing" else "Paused"} · ${t.mood} · ${"%.1f".format((m.effect?.stepMs ?: 0) / 1000f)} s per color",
+                                    " ${if (m.playing) "Playing" else "Paused"} · ${t.mood} · " + if (m.punch == 2) "${(95 + t.energy * 75).toInt()} BPM show" else "${"%.1f".format((m.effect?.stepMs ?: 0) / 1000f)} s per color",
                                     style = MaterialTheme.typography.labelSmall, color = TextLo,
                                 )
                             }
@@ -175,8 +175,8 @@ fun MusicCard(vm: LedController) {
                 Text(
                     when (m.punch) {
                         0 -> "Smooth fades in the cover's colors."
-                        1 -> "Full-color, hues pushed apart, faster."
-                        else -> "Hype songs cut hard between colors, chill ones breathe in and out. Deep beat pulse."
+                        1 -> "Full color, quick fades (about 1–2 s) with a soft pulse to the tempo."
+                        else -> "Light show: hard blink + color switch on every beat, strips alternate. Turn on Pulse to the beat to follow the real beat."
                     },
                     style = MaterialTheme.typography.bodySmall, color = TextLo, modifier = Modifier.padding(top = 4.dp),
                 )

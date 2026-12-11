@@ -53,9 +53,14 @@ class StripController(
         output = { from, to, t, wheel, pos ->
             val off = hub.flowOffset
             val cols: List<Int> = engine.colors
+            val isMusic = engine.runningId.value?.startsWith("music-") == true
             destinations().forEachIndexed { k, a ->
-                if (k == 0 || off <= 0f || pos < 0f || cols.size < 2) {
-                    hub.ble.sendLatest(a, KEY_COLOR, hub.fadeBytes(a, from, to, t, wheel))
+                val show = if (isMusic) hub.music.showColor(k) else null
+                if (show != null) {
+                    // Extreme music show: color picked by the beat, blink from the pulse
+                    hub.ble.sendLatest(a, KEY_COLOR, hub.fadeBytes(a, show, show, 0f, false, music = true))
+                } else if (k == 0 || off <= 0f || pos < 0f || cols.size < 2) {
+                    hub.ble.sendLatest(a, KEY_COLOR, hub.fadeBytes(a, from, to, t, wheel, music = isMusic))
                 } else {
                     // RGBIC-style flow: each next strip trails the first by [off] of a color
                     val n = cols.size
@@ -64,7 +69,7 @@ class StripController(
                     val f = cols[s]
                     val g = cols[(s + 1) % n]
                     val w = EffectEngine.isVivid(f) && EffectEngine.isVivid(g)
-                    hub.ble.sendLatest(a, KEY_COLOR, hub.fadeBytes(a, f, g, p - kotlin.math.floor(p), w))
+                    hub.ble.sendLatest(a, KEY_COLOR, hub.fadeBytes(a, f, g, p - kotlin.math.floor(p), w, music = isMusic))
                 }
             }
         },
