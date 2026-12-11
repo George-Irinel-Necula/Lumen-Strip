@@ -149,12 +149,23 @@ class MusicMode(
     fun gain(): Float {
         if (!controlling || !playing) return 1f
         val real = pulseOn && beat.hasBeat()
-        return when (punch) {
+        val g = when (punch) {
             0 -> if (real) beat.gain(0) else 1f
             1 -> if (real) beat.gain(1) else synthetic(0.45f, 170f)
-            else -> if (real) beat.gain(2) else synthetic(0.04f, 95f) // (High/Extreme use showFrame)
+            else -> if (real) beat.gain(2) else synthetic(0.04f, 95f) // (High and up use showFrame)
         }
+        return g * loudness()
     }
+
+    /**
+     * "Follows bass": louder parts brighter, quiet parts dimmer (1 = steady). Needs the
+     * pulse to hear the music; otherwise everything stays steady.
+     */
+    private fun loudness(): Float =
+        if (followBass && pulseOn && beat.isHearing()) {
+            val depth = if (brightMode == 2) 0.7f else 0.35f
+            1f - depth + depth * beat.bassSmooth()
+        } else 1f
 
     fun beatMs(): Long = (60_000f / (95f + (track?.energy ?: 0.5f) * 75f)).toLong()
 
@@ -180,14 +191,19 @@ class MusicMode(
         fun col(i: Long) = cols[(((i + shift) % cols.size) + cols.size).toInt() % cols.size]
         val t = SystemClock.uptimeMillis()
         if (punch == 4 && pulseOn && beat.isHearing()) {
-            val g = if (followBass) beat.bassLevel().let { it * it }
-            else exp(-(t - beat.lastKickAt()) / 90f)
+            val hit = exp(-(t - beat.lastKickAt()) / 90f)
+            val g = when (brightMode) {
+                2 -> beat.bassLevel().let { it * it }
+                1 -> hit * (0.6f + 0.4f * beat.bassSmooth())
+                else -> hit
+            }
             return col(beat.kicks) to (0.03f + 0.97f * g)
         }
+        val loud = loudness()
         if (punch == 3 && pulseOn && beat.hasBeat()) {
             val onBeat = exp(-(t - beat.lastBeatAt()) / 100f)
             val onKick = 0.7f * exp(-(t - beat.lastKickAt()) / 70f)
-            return col(beat.count) to (0.04f + 0.96f * maxOf(onBeat, onKick))
+            return col(beat.count) to (0.04f + 0.96f * maxOf(onBeat, onKick)) * loud
         }
         val real = pulseOn && beat.hasBeat()
         val len = if (real) beat.intervalMs() else beatMs()
@@ -200,16 +216,19 @@ class MusicMode(
             phase %= len
         } else { n = now / len; phase = now % len }
         val decay = when (punch) { 2 -> 110f; 3 -> 95f; else -> 80f }
-        return col(n) to (0.04f + 0.96f * exp(-phase / decay))
+        return col(n) to (0.04f + 0.96f * exp(-phase / decay)) * loud
     }
 
-    /** Extreme: brightness follows the bass (true) or every hit is equally bright (false) */
-    var followBass by mutableStateOf(prefs.getBoolean("music_follow_bass", false))
+    /** every mode: 0 steady, 1 balanced (half), 2 follows bass */
+    var brightMode by mutableStateOf(
+        prefs.getInt("music_bright_mode", if (prefs.getBoolean("music_follow_bass", false)) 2 else 0)
+    )
         private set
+    private val followBass get() = brightMode > 0
 
-    fun chooseFollowBass(on: Boolean) {
-        followBass = on
-        prefs.edit().putBoolean("music_follow_bass", on).apply()
+    fun chooseBrightMode(level: Int) {
+        brightMode = level.coerceIn(0, 2)
+        prefs.edit().putInt("music_bright_mode", brightMode).apply()
     }
 
     /** linked strips: same color at the same time (false) or taking turns (true) */
@@ -545,6 +564,17 @@ class BeatPulse {
     /** soft and hard kicks counted (Extreme switches color on each) */
     @Volatile var kicks = 0L
         private set
+
+    /** bass over the last moment, 0..1, slow release (how loud this part of the song is) */
+    fun bassSmooth(): Float {
+        val now = SystemClock.uptimeMillis()
+        val b = bassLevel()
+        smooth = maxOf(b, smooth * exp(-(now - smoothAt) / 450f))
+        smoothAt = now
+        return smooth
+    }
+    @Volatile private var smooth = 0f
+    @Volatile private var smoothAt = 0L
 
     /** bass right now, 0..1; eases down between readings so it doesn't flicker */
     fun bassLevel(): Float = bass * exp(-(SystemClock.uptimeMillis() - bassAt) / 120f)

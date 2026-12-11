@@ -188,25 +188,29 @@ fun MusicCard(vm: LedController) {
                     },
                     style = MaterialTheme.typography.bodySmall, color = TextLo, modifier = Modifier.padding(top = 4.dp),
                 )
-                if (m.punch == 4) {
+                run {
                     Spacer(Modifier.height(12.dp))
                     Text("Brightness", style = MaterialTheme.typography.labelLarge)
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(false to "Steady", true to "Follows bass").forEach { (v, label) ->
-                            val sel = m.followBass == v
+                        listOf(0 to "Steady", 1 to "Balanced", 2 to "Follows bass").forEach { (v, label) ->
+                            val sel = m.brightMode == v
                             Text(
                                 label,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (sel) androidx.compose.ui.graphics.Color.White else TextLo,
                                 modifier = Modifier.clip(RoundedCornerShape(50)).background(if (sel) Violet else Surface2)
-                                    .clickable { m.chooseFollowBass(v) }.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    .clickable { m.chooseBrightMode(v) }.padding(horizontal = 12.dp, vertical = 7.dp),
                             )
                         }
                     }
                     Text(
-                        if (m.followBass) "Louder hits are brighter, quiet parts stay dim."
-                        else "Every hit is equally bright.",
+                        when {
+                            m.brightMode == 0 -> "Same brightness all song long, every hit equally bright."
+                            !m.pulseOn -> "Needs Pulse to the beat below so it can hear the music."
+                            m.brightMode == 1 -> "Mostly steady, a bit brighter on loud parts and a bit dimmer on quiet ones."
+                            else -> "Louder parts and hits are brighter, quiet parts dimmer."
+                        },
                         style = MaterialTheme.typography.bodySmall, color = TextLo, modifier = Modifier.padding(top = 4.dp),
                     )
                 }
