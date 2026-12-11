@@ -73,8 +73,17 @@ class MusicMode(
         private set
     var pulseOn by mutableStateOf(prefs.getBoolean("music_pulse", false))
         private set
-    /** 0 soft, 1 punchy, 2 high, 3 extreme */
-    var punch by mutableStateOf(prefs.getInt("music_punch", 1))
+    /** 0 soft, 1 punchy, 2 high, 3 intense, 4 extreme */
+    var punch by mutableStateOf(
+        prefs.getInt("music_punch", 1).let { p ->
+            // 1.62–1.63 had extreme at 3: keep it extreme now that intense sits there
+            if (!prefs.getBoolean("music_punch_v2", false)) {
+                val np = if (p == 3) 4 else p
+                prefs.edit().putInt("music_punch", np).putBoolean("music_punch_v2", true).apply()
+                np
+            } else p
+        }
+    )
         private set
     private var lastTheme: Triple<String, ArtColors.Palette, Float>? = null
     var track by mutableStateOf<MusicTrack?>(null)
@@ -118,7 +127,7 @@ class MusicMode(
     }
 
     fun setPunchLevel(level: Int) {
-        punch = level.coerceIn(0, 3)
+        punch = level.coerceIn(0, 4)
         prefs.edit().putInt("music_punch", punch).apply()
         // rebuild the current song's theme with the new punch
         lastTheme?.let { (title, pal, energy) ->
@@ -159,31 +168,48 @@ class MusicMode(
      * Returns the color and its brightness for this frame, or null for normal fades.
      *
      * High: hard blink + next song color on every beat.
-     * Extreme: High that follows the music live: every kick (even soft ones) switches the
-     * color, and brightness tracks the bass as it happens. Needs Pulse to the beat; without
-     * it, it's a snappier High at the guessed tempo.
+     * Intense: High, plus a smaller flicker on every kick in between (same color).
+     * Extreme: every kick, soft ones too, switches the color. Brightness is either steady
+     * (every hit equally bright) or follows the bass. Intense/Extreme need Pulse to the beat
+     * to hear kicks; without it they're snappier Highs at the guessed tempo.
      */
     fun showFrame(strip: Int): Pair<Int, Float>? {
         if (punch < 2 || !controlling || !playing) return null
         val cols = effect?.colors?.takeIf { it.isNotEmpty() } ?: return null
         val shift = if (takeTurns) strip else 0
         fun col(i: Long) = cols[(((i + shift) % cols.size) + cols.size).toInt() % cols.size]
-        if (punch == 3 && pulseOn && beat.isHearing()) {
-            val lvl = beat.bassLevel()
-            return col(beat.kicks) to (0.03f + 0.97f * lvl * lvl)
+        val t = SystemClock.uptimeMillis()
+        if (punch == 4 && pulseOn && beat.isHearing()) {
+            val g = if (followBass) beat.bassLevel().let { it * it }
+            else exp(-(t - beat.lastKickAt()) / 90f)
+            return col(beat.kicks) to (0.03f + 0.97f * g)
+        }
+        if (punch == 3 && pulseOn && beat.hasBeat()) {
+            val onBeat = exp(-(t - beat.lastBeatAt()) / 100f)
+            val onKick = 0.7f * exp(-(t - beat.lastKickAt()) / 70f)
+            return col(beat.count) to (0.04f + 0.96f * maxOf(onBeat, onKick))
         }
         val real = pulseOn && beat.hasBeat()
         val len = if (real) beat.intervalMs() else beatMs()
         val turn = takeTurns && strip % 2 == 1
-        val now = SystemClock.uptimeMillis() + if (turn) len / 2 else 0L
+        val now = t + if (turn) len / 2 else 0L
         val n: Long; var phase: Long
         if (real) {
             phase = now - beat.lastBeatAt()
             n = beat.count + phase / len
             phase %= len
         } else { n = now / len; phase = now % len }
-        val decay = if (punch == 3) 80f else 110f
+        val decay = when (punch) { 2 -> 110f; 3 -> 95f; else -> 80f }
         return col(n) to (0.04f + 0.96f * exp(-phase / decay))
+    }
+
+    /** Extreme: brightness follows the bass (true) or every hit is equally bright (false) */
+    var followBass by mutableStateOf(prefs.getBoolean("music_follow_bass", false))
+        private set
+
+    fun chooseFollowBass(on: Boolean) {
+        followBass = on
+        prefs.edit().putBoolean("music_follow_bass", on).apply()
     }
 
     /** linked strips: same color at the same time (false) or taking turns (true) */
@@ -480,7 +506,7 @@ object SongStyle {
             1 -> (2200 - energy * 1300).roundToInt()
             else -> 4000
         }
-        val colors = if (punch == 0) pal.colors else exaggerate(pal.colors, when (punch) { 1 -> 1.3f; 2 -> 1.55f; else -> 1.7f })
+        val colors = if (punch == 0) pal.colors else exaggerate(pal.colors, when (punch) { 1 -> 1.3f; 2 -> 1.55f; 3 -> 1.6f; else -> 1.7f })
         val transition = Transition.FADE
         val durations = pal.weights.map { w -> (step * (0.7f + 0.6f * w.coerceIn(0f, 1f))).roundToInt() }
         return CustomEffect(
@@ -530,6 +556,7 @@ class BeatPulse {
     fun vocal(): Float = if (isHearing()) vocalLevel else 0f
     fun intervalMs(): Long = interval.toLong().coerceIn(250L, 1200L)
     fun lastBeatAt() = lastBeat
+    fun lastKickAt() = lastKick
 
     fun isHearing() = running && SystemClock.uptimeMillis() - heard < 2000
 

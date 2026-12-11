@@ -11,6 +11,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -160,8 +161,11 @@ fun MusicCard(vm: LedController) {
                 Spacer(Modifier.height(12.dp))
                 Text("Punch", style = MaterialTheme.typography.labelLarge)
                 Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("Soft", "Punchy", "High", "Extreme").forEachIndexed { i, label ->
+                Row(
+                    Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf("Soft", "Punchy", "High", "Intense", "Extreme").forEachIndexed { i, label ->
                         val sel = m.punch == i
                         Text(
                             label,
@@ -177,11 +181,35 @@ fun MusicCard(vm: LedController) {
                         0 -> "Smooth fades in the cover's colors."
                         1 -> "Full color, quick fades (about 1–2 s) with a soft pulse to the tempo."
                         2 -> "Hard blink + new color on every beat."
-                        else -> if (m.pulseOn) "High, but live: every kick switches color and the brightness follows the bass."
-                            else "High, but live. Turn on Pulse to the beat below so it can follow the music."
+                        3 -> if (m.pulseOn) "New color on every beat, plus a quick flicker on the kicks in between."
+                            else "Like High, a bit snappier. Turn on Pulse to the beat below for the kick flickers."
+                        else -> if (m.pulseOn) "Every kick, even soft ones, switches the color."
+                            else "Like High, snappiest. Turn on Pulse to the beat below so it can follow every kick."
                     },
                     style = MaterialTheme.typography.bodySmall, color = TextLo, modifier = Modifier.padding(top = 4.dp),
                 )
+                if (m.punch == 4) {
+                    Spacer(Modifier.height(12.dp))
+                    Text("Brightness", style = MaterialTheme.typography.labelLarge)
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(false to "Steady", true to "Follows bass").forEach { (v, label) ->
+                            val sel = m.followBass == v
+                            Text(
+                                label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (sel) androidx.compose.ui.graphics.Color.White else TextLo,
+                                modifier = Modifier.clip(RoundedCornerShape(50)).background(if (sel) Violet else Surface2)
+                                    .clickable { m.chooseFollowBass(v) }.padding(horizontal = 12.dp, vertical = 7.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        if (m.followBass) "Louder hits are brighter, quiet parts stay dim."
+                        else "Every hit is equally bright.",
+                        style = MaterialTheme.typography.bodySmall, color = TextLo, modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
                 if (vm.stripCount >= 2) {
                     Spacer(Modifier.height(12.dp))
                     Text("Strips", style = MaterialTheme.typography.labelLarge)
