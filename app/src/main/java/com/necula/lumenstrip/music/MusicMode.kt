@@ -186,7 +186,7 @@ class MusicMode(
      */
     fun showFrame(strip: Int): Pair<Int, Float>? {
         if (punch < 2 || !controlling || !playing) return null
-        val cols = effect?.colors?.takeIf { it.isNotEmpty() } ?: return null
+        val cols = effect?.colors?.filter { it != 0 }?.takeIf { it.isNotEmpty() } ?: return null
         val shift = if (takeTurns) strip else 0
         fun col(i: Long) = cols[(((i + shift) % cols.size) + cols.size).toInt() % cols.size]
         val t = SystemClock.uptimeMillis()
@@ -411,9 +411,10 @@ object ArtColors {
         for (c in px) {
             AColor.colorToHSV(c, hsv)
             val s = hsv[1]; val v = hsv[2]
-            if (v < 0.18f) continue
-            if (s < 0.22f) { greyW += v; warmGrey += (AColor.red(c) - AColor.blue(c)) / 255f; continue }
-            val w = s * s * v
+            if (v < 0.15f) continue
+            if (s < 0.12f) { greyW += v; warmGrey += (AColor.red(c) - AColor.blue(c)) / 255f; continue }
+            // muted colors count too (a teal figure on a pink sky is part of the cover)
+            val w = s * v
             val b = ((hsv[0] / 360f) * bins).toInt().coerceIn(0, bins - 1)
             weight[b] += w
             val rad = Math.toRadians(hsv[0].toDouble())
@@ -426,7 +427,7 @@ object ArtColors {
         val picked = mutableListOf<Pair<Float, Float>>() // hue, sat
         val pickedW = mutableListOf<Float>()
         for (b in order) {
-            if (picked.size >= 5 || total <= 0f || sm[b] < total * 0.05f) break
+            if (picked.size >= 5 || total <= 0f || sm[b] < total * 0.04f) break
             var x = 0f; var y = 0f; var s = 0f; var w = 0f
             for (d in -1..1) { val k = (b + d + bins) % bins; x += sx[k]; y += sy[k]; s += ss[k]; w += weight[k] }
             if (w <= 0f) continue
@@ -438,24 +439,20 @@ object ArtColors {
             if (warmGrey > 0) listOf(0xFFD6A8, 0xFFB070, 0xFFE8D0) else listOf(0xE0E8FF, 0xA8B8FF, 0xFFFFFF),
             listOf(1f, 0.8f, 0.6f),
         )
-        // keep colors that belong together: strong ones always, weak ones only if they sit
-        // near a stronger hue (a tiny clashing speck shouldn't get its own spot in the fade)
+        // every color that covers a real part of the cover stays (accents like purple hair
+        // on a lime cover are what makes it that cover); nothing gets invented
         val top = pickedW.first()
-        val keptHue = mutableListOf<Float>(); val keptSat = mutableListOf<Float>(); val keptW = mutableListOf<Float>()
-        picked.forEachIndexed { i, (h, sat) ->
-            val w = pickedW[i]
-            if (i == 0 || w >= top * 0.25f || keptHue.any { hueDist(it, h) <= 60f }) { keptHue += h; keptSat += sat; keptW += w }
+        val keptHue = picked.map { it.first }.toMutableList()
+        val keptSat = picked.map { it.second }.toMutableList()
+        val keptW = pickedW.toMutableList()
+        if (keptHue.size == 1) {
+            // one-color cover: add a lighter tint of that same color (covers have highlights)
+            keptHue += keptHue[0]; keptSat += keptSat[0] * 0.45f; keptW += top * 0.5f
         }
-        // sparse cover: add neighbour shades of what's there so the theme still has a few colors
-        if (keptHue.size < 3) {
-            val base = keptHue.indices.toList()
-            for (i in base) {
-                if (keptHue.size >= 4) break
-                keptHue += (keptHue[i] + 22f) % 360f; keptSat += keptSat[i] * 0.85f; keptW += keptW[i] * 0.55f
-                if (base.size == 1) { keptHue += (keptHue[i] + 338f) % 360f; keptSat += keptSat[i]; keptW += keptW[i] * 0.55f }
-            }
-        }
-        val cols = keptHue.indices.map { i -> AColor.HSVToColor(floatArrayOf(keptHue[i], (keptSat[i] * 1.25f).coerceIn(0.72f, 1f), 1f)) and 0xFFFFFF }.toMutableList()
+        val cols = keptHue.indices.map { i ->
+            val sat = if (i > 0 && keptHue[i] == keptHue[0]) keptSat[i] else (keptSat[i] * 1.4f).coerceIn(0.7f, 1f)
+            AColor.HSVToColor(floatArrayOf(keptHue[i], sat, 1f)) and 0xFFFFFF
+        }.toMutableList()
         val ws = keptW.toMutableList()
         if (greyW > total * 1.5f && cols.size < 5) { cols += 0xFFFFFF; ws += top * 0.4f } // white/grey cover: keep some white
         // strongest first, then around the color wheel so every fade is between neighbours
@@ -493,18 +490,23 @@ object SongStyle {
         return e.coerceIn(0f, 1f)
     }
 
-    /** Full saturation and hues pushed further from the main color (×[spread], capped). */
-    private fun exaggerate(colors: List<Int>, spread: Float): List<Int> {
+    /** More vivid, same hues; pale tints and white stay as they are. */
+    private fun exaggerate(colors: List<Int>): List<Int> {
         val hsv = FloatArray(3)
-        AColor.colorToHSV(colors[0] or 0xFF000000.toInt(), hsv)
-        val base = hsv[0]
         return colors.map { c ->
             AColor.colorToHSV(c or 0xFF000000.toInt(), hsv)
-            if (hsv[1] < 0.3f) return@map c // keep white as white
-            var d = ((hsv[0] - base + 540f) % 360f) - 180f
-            d = (d * spread).coerceIn(-165f, 165f)
-            AColor.HSVToColor(floatArrayOf((base + d + 360f) % 360f, 1f, 1f)) and 0xFFFFFF
+            if (hsv[1] < 0.6f) return@map c
+            AColor.HSVToColor(floatArrayOf(hsv[0], (hsv[1] * 1.15f).coerceAtMost(1f), 1f)) and 0xFFFFFF
         }
+    }
+
+    private fun hueGap(a: Int, b: Int): Float {
+        if (a == 0 || b == 0) return 0f
+        val x = FloatArray(3); val y = FloatArray(3)
+        AColor.colorToHSV(a or 0xFF000000.toInt(), x); AColor.colorToHSV(b or 0xFF000000.toInt(), y)
+        if (x[1] < 0.3f || y[1] < 0.3f) return 0f
+        val d = abs(x[0] - y[0]) % 360f
+        return if (d > 180f) 360f - d else d
     }
 
     fun mood(energy: Float) = when {
@@ -525,11 +527,20 @@ object SongStyle {
             1 -> (2200 - energy * 1300).roundToInt()
             else -> 4000
         }
-        val colors = if (punch == 0) pal.colors else exaggerate(pal.colors, when (punch) { 1 -> 1.3f; 2 -> 1.55f; 3 -> 1.6f; else -> 1.7f })
+        // punch makes colors more vivid but never changes their hue
+        val base = if (punch == 0) pal.colors else exaggerate(pal.colors)
         val transition = Transition.FADE
-        val durations = pal.weights.map { w -> (step * (0.7f + 0.6f * w.coerceIn(0f, 1f))).roundToInt() }
+        val baseDur = pal.weights.map { w -> (step * (0.7f + 0.6f * w.coerceIn(0f, 1f))).roundToInt() }
+        // fades between very different colors (lime → purple) would sweep through hues that
+        // aren't on the cover; dip through dark instead. (High and up jump, so no dips.)
+        val colors = mutableListOf<Int>(); val durations = mutableListOf<Int>()
+        base.forEachIndexed { i, c ->
+            colors += c; durations += baseDur[i]
+            val next = base[(i + 1) % base.size]
+            if (punch <= 1 && base.size > 1 && hueGap(c, next) > 100f) { colors += 0; durations += (step * 0.4f).roundToInt() }
+        }
         return CustomEffect(
-            id = "music-" + Integer.toHexString((title + colors.joinToString() + punch).hashCode()),
+            id = "music-v2-" + Integer.toHexString((title + colors.joinToString() + punch).hashCode()),
             name = "♪ $title",
             colors = colors,
             transition = transition,
