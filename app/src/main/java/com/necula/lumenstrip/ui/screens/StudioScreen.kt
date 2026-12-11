@@ -97,7 +97,6 @@ fun StudioScreen(vm: LedController, onEdit: (CustomEffect) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
-        item { com.necula.lumenstrip.ui.components.MusicCard(vm) }
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Your effects · ${shown.size}", style = SectionLabel, modifier = Modifier.weight(1f))

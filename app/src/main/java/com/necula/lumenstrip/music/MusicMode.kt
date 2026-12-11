@@ -73,6 +73,10 @@ class MusicMode(
         private set
     var pulseOn by mutableStateOf(prefs.getBoolean("music_pulse", false))
         private set
+    /** 0 soft, 1 punchy, 2 extreme */
+    var punch by mutableStateOf(prefs.getInt("music_punch", 1))
+        private set
+    private var lastTheme: Triple<String, ArtColors.Palette, Float>? = null
     var track by mutableStateOf<MusicTrack?>(null)
         private set
     var effect by mutableStateOf<CustomEffect?>(null)
@@ -113,12 +117,23 @@ class MusicMode(
         updatePulse()
     }
 
+    fun setPunchLevel(level: Int) {
+        punch = level.coerceIn(0, 2)
+        prefs.edit().putInt("music_punch", punch).apply()
+        // rebuild the current song's theme with the new punch
+        lastTheme?.let { (title, pal, energy) ->
+            val e = SongStyle.build(title, pal, energy, punch)
+            effect = e
+            if (controlling) host.musicPlay(e)
+        }
+    }
+
     private fun updatePulse() {
         if (pulseOn && controlling && playing && hasAudioPermission()) beat.start() else beat.stop()
     }
 
     /** brightness multiplier for the current frame (1 = no pulse) */
-    fun gain(): Float = if (controlling && pulseOn) beat.gain() else 1f
+    fun gain(): Float = if (controlling && pulseOn) beat.gain(punch) else 1f
 
     private val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { list -> pick(list.orEmpty()) }
 
@@ -206,7 +221,8 @@ class MusicMode(
             val colors = pal.colors
             val energy = SongStyle.energy(title, artist, small)
             val mood = SongStyle.mood(energy)
-            val e = SongStyle.build(title, pal, energy)
+            lastTheme = Triple(title, pal, energy)
+            val e = SongStyle.build(title, pal, energy, punch)
             track = MusicTrack(title, artist, appName(pkg), small, colors, energy, mood)
             effect = e
             DebugLog.log("Music: \"$title\" → $mood, ${colors.joinToString { "#%06X".format(it) }}")
@@ -372,22 +388,46 @@ object SongStyle {
         return e.coerceIn(0f, 1f)
     }
 
+    /** Full saturation and hues pushed further from the main color (×[spread], capped). */
+    private fun exaggerate(colors: List<Int>, spread: Float): List<Int> {
+        val hsv = FloatArray(3)
+        AColor.colorToHSV(colors[0] or 0xFF000000.toInt(), hsv)
+        val base = hsv[0]
+        return colors.map { c ->
+            AColor.colorToHSV(c or 0xFF000000.toInt(), hsv)
+            if (hsv[1] < 0.3f) return@map c // keep white as white
+            var d = ((hsv[0] - base + 540f) % 360f) - 180f
+            d = (d * spread).coerceIn(-165f, 165f)
+            AColor.HSVToColor(floatArrayOf((base + d + 360f) % 360f, 1f, 1f)) and 0xFFFFFF
+        }
+    }
+
     fun mood(energy: Float) = when {
         energy < 0.35f -> "Chill"
         energy < 0.65f -> "Groove"
         else -> "Hype"
     }
 
-    fun build(title: String, pal: ArtColors.Palette, energy: Float): CustomEffect {
+    /**
+     * [punch]: 0 soft (smooth fades), 1 punchy (full color, hues pushed apart, faster),
+     * 2 extreme (hype songs cut hard between colors, chill songs breathe in and out).
+     */
+    fun build(title: String, pal: ArtColors.Palette, energy: Float, punch: Int = 1): CustomEffect {
         // chill ≈ 9 s per color, hype ≈ 2 s; colors that fill more of the cover get more time
-        val step = (9000 - energy * 7000).roundToInt()
-        val colors = pal.colors
+        val speedUp = when (punch) { 0 -> 1f; 1 -> 1.4f; else -> 2f }
+        var step = ((9000 - energy * 7000) / speedUp).roundToInt()
+        val colors = if (punch == 0) pal.colors else exaggerate(pal.colors, if (punch == 1) 1.3f else 1.55f)
+        val transition = when {
+            punch == 2 && energy >= 0.65f -> { step = (350 + (1 - energy) * 1400).roundToInt(); Transition.JUMP }
+            punch == 2 && energy < 0.35f -> Transition.BREATHE
+            else -> Transition.FADE
+        }
         val durations = pal.weights.map { w -> (step * (0.7f + 0.6f * w.coerceIn(0f, 1f))).roundToInt() }
         return CustomEffect(
-            id = "music-" + Integer.toHexString((title + colors.joinToString()).hashCode()),
+            id = "music-" + Integer.toHexString((title + colors.joinToString() + punch).hashCode()),
             name = "♪ $title",
             colors = colors,
-            transition = Transition.FADE,
+            transition = transition,
             stepMs = step,
             icon = "music",
             durations = durations,
@@ -449,10 +489,11 @@ class BeatPulse {
         avg = avg * 0.9f + e * 0.1f
     }
 
-    /** 1 right on a beat, easing down to ~0.55 between beats. */
-    fun gain(): Float {
+    /** 1 right on a beat, easing down between beats; more punch = deeper and snappier. */
+    fun gain(punch: Int = 1): Float {
         if (!running || SystemClock.uptimeMillis() - heard > 2000) return 1f
         val dt = (SystemClock.uptimeMillis() - lastBeat).toFloat()
-        return 0.55f + 0.45f * exp(-dt / 220f)
+        val (floor, decay) = when (punch) { 0 -> 0.6f to 240f; 1 -> 0.35f to 190f; else -> 0.12f to 140f }
+        return floor + (1 - floor) * exp(-dt / decay)
     }
 }

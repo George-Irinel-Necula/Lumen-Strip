@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -156,6 +157,29 @@ fun MusicCard(vm: LedController) {
                     }
                 }
 
+                Spacer(Modifier.height(12.dp))
+                Text("Punch", style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("Soft", "Punchy", "Extreme").forEachIndexed { i, label ->
+                        val sel = m.punch == i
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (sel) androidx.compose.ui.graphics.Color.White else TextLo,
+                            modifier = Modifier.clip(RoundedCornerShape(50)).background(if (sel) Violet else Surface2)
+                                .clickable { m.setPunchLevel(i) }.padding(horizontal = 14.dp, vertical = 7.dp),
+                        )
+                    }
+                }
+                Text(
+                    when (m.punch) {
+                        0 -> "Smooth fades in the cover's colors."
+                        1 -> "Full-color, hues pushed apart, faster."
+                        else -> "Hype songs cut hard between colors, chill ones breathe in and out. Deep beat pulse."
+                    },
+                    style = MaterialTheme.typography.bodySmall, color = TextLo, modifier = Modifier.padding(top = 4.dp),
+                )
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {

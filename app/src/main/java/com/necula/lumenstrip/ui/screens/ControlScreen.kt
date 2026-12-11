@@ -235,6 +235,10 @@ fun ControlScreen(vm: LedController) {
 
         Spacer(Modifier.height(14.dp))
 
+        com.necula.lumenstrip.ui.components.MusicCard(vm)
+
+        Spacer(Modifier.height(14.dp))
+
         // one card for quick colors + your saved ones
         SectionCard("Colors", trailing = {
             Row(verticalAlignment = Alignment.CenterVertically) {
