@@ -99,6 +99,7 @@ import com.necula.lumenstrip.ui.theme.Surface3
 import com.necula.lumenstrip.ui.theme.TextLo
 import com.necula.lumenstrip.ui.theme.Violet
 import kotlinx.coroutines.delay
+import androidx.compose.foundation.horizontalScroll
 import com.necula.lumenstrip.ui.theme.TextHi
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.animation.AnimatedVisibility
@@ -166,8 +167,8 @@ fun AutoScreen(vm: LedController) {
                         Text(
                             when {
                                 favCount == 0 && !vm.surpriseEnabled -> "Tap the heart on effects in Studio first."
-                                vm.surpriseEnabled -> "On: random favorites in every slot except off, new picks daily. Off = your schedule back."
-                                else -> "Fills every slot except off with random favorites ($favCount), new ones every day. Your schedule is kept."
+                                vm.surpriseEnabled -> "On: a new favorite every ${if (vm.surpriseEveryMin == 0) "day" else if (vm.surpriseEveryMin < 60) "${vm.surpriseEveryMin} min" else "${vm.surpriseEveryMin / 60} h"}, off hours still off. Turn off = your schedule back."
+                                else -> "Shuffles your favorites ($favCount) every 30 min while the lights are on; schedule off hours stay off. Your schedule is kept."
                             },
                             style = MaterialTheme.typography.bodySmall, color = TextLo,
                         )
@@ -181,11 +182,14 @@ fun AutoScreen(vm: LedController) {
                 AnimatedVisibility(visible = vm.surpriseEnabled) {
                     Column {
                         Spacer(Modifier.height(10.dp))
-                        Text("New picks", style = MaterialTheme.typography.labelLarge)
+                        Text("New favorite every", style = MaterialTheme.typography.labelLarge)
                         Spacer(Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(0 to "Once a day", 4 to "Every 4 h", 5 to "5 h", 6 to "6 h").forEach { (m, label) ->
-                                val sel = vm.surpriseEveryH == m
+                        Row(
+                            Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            listOf(30 to "30 min", 60 to "1 h", 120 to "2 h", 240 to "4 h", 0 to "Once a day").forEach { (m, label) ->
+                                val sel = vm.surpriseEveryMin == m
                                 Text(
                                     label,
                                     style = MaterialTheme.typography.labelMedium,

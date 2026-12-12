@@ -262,8 +262,10 @@ class LedController(private val app: Application, private val scope: CoroutineSc
      */
     var surpriseEnabled by mutableStateOf(prefs.getBoolean("surprise_on", false))
         private set
-    /** new pick every N hours inside a slot (0 = once a day) */
-    var surpriseEveryH by mutableIntStateOf(prefs.getInt("surprise_every_h", 0))
+    /** new favorite every N minutes while the lights are on (0 = once a day). Default 30 min. */
+    var surpriseEveryMin by mutableIntStateOf(
+        if (prefs.contains("surprise_every_min")) prefs.getInt("surprise_every_min", 30) else 30
+    )
         private set
     private var surpriseLastId: String? = null
     private var surprisePickedAt = 0L
@@ -328,9 +330,10 @@ class LedController(private val app: Application, private val scope: CoroutineSc
         }
     }
 
-    fun setSurpriseEvery(hours: Int) {
-        surpriseEveryH = hours
-        prefs.edit().putInt("surprise_every_h", hours).apply()
+    fun setSurpriseEvery(minutes: Int) {
+        surpriseEveryMin = minutes
+        surprisePickedAt = android.os.SystemClock.elapsedRealtime() // count from now
+        prefs.edit().putInt("surprise_every_min", minutes).apply()
     }
 
     /** Tile / notification "next": a random favorite, or any effect if there are none. */
@@ -372,9 +375,20 @@ class LedController(private val app: Application, private val scope: CoroutineSc
         if (!surpriseEnabled) return
         // a new day: new picks
         if (prefs.getString("surprise_day", null) != today()) { applySurpriseDay(); return }
-        if (!scheduleEnabled || !surpriseSlotActive || surpriseEveryH <= 0 || away || music.controlling) return
+        if (surpriseEveryMin <= 0 || away || music.controlling) return
         val now = android.os.SystemClock.elapsedRealtime()
-        if (now - surprisePickedAt < surpriseEveryH * 3_600_000L) return
+        if (now - surprisePickedAt < surpriseEveryMin * 60_000L) return
+        if (!scheduleEnabled) {
+            // no schedule: just shuffle favorites while the lights are on
+            if (!power) return
+            val e = randomFavorite() ?: return
+            surprisePickedAt = now
+            DebugLog.log("Surprise me: shuffled to ${e.name}")
+            activeTargets().forEach { it.transitionTo(com.necula.lumenstrip.automation.Mode.Custom(e.id), scheduleFadeSec * 1000L) }
+            return
+        }
+        // schedule on: only in slots that aren't "off" in your own schedule
+        if (!surpriseSlotActive) return
         val slot = activeSlot(_slots.value, nowMinutes()) ?: return
         val e = randomFavorite() ?: return
         surprisePickedAt = now
